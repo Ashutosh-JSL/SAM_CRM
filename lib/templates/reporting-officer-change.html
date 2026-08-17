@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reporting Officer Updated - Admin Portal</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; line-height: 1.6; color: #334155; max-width: 700px; margin: 0 auto; padding: 20px; background-color: #f8fafc;">
+  <div style="background: linear-gradient(135deg, #123c35 0%, #1b6e68 100%); padding: 30px; text-align: center; border-radius: 12px 12px 0 0;">
+    <h1 style="margin: 0; color: white; font-size: 24px;">Admin Portal - Reporting Officer Updated</h1>
+  </div>
+
+  <div style="background-color: white; padding: 30px; border-radius: 0 0 12px 12px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
+    <p style="font-size: 16px; margin-bottom: 20px;">Hello,</p>
+
+    <p style="font-size: 16px; margin-bottom: 24px;">
+      The reporting officer information has been updated in the Admin Portal for the following employee:
+    </p>
+
+    <div style="background-color: #f1f5f9; border-radius: 8px; padding: 20px; margin: 20px 0; border-left: 4px solid #123c35;">
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px;">
+            <strong style="color: #64748b;">Employee Code:</strong>
+          </td>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 600;">
+            {employeeCode}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px;">
+            <strong style="color: #64748b;">Employee Name:</strong>
+          </td>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 600;">
+            {employeeName}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px;">
+            <strong style="color: #64748b;">Designation:</strong>
+          </td>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 600;">
+            {designation}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px;">
+            <strong style="color: #64748b;">Department:</strong>
+          </td>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 600;">
+            {department}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px;">
+            <strong style="color: #64748b;">Function:</strong>
+          </td>
+          <td style="padding: 10px 0; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 600;">
+            {functionName}
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div style="background-color: #ecfdf5; border-radius: 8px; padding: 20px; margin: 20px 0; border-left: 4px solid #10b981;">
+      <h3 style="margin: 0 0 16px 0; color: #065f46; font-size: 16px;">New Reporting Officer Details</h3>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr>
+          <td style="padding: 8px 0; border-bottom: 1px solid #d1fae5; font-size: 14px;">
+            <strong style="color: #065f46;">Reporting Officer Code:</strong>
+          </td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #d1fae5; text-align: right; font-weight: 600;">
+            {reportingEmployeeCode}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 0; border-bottom: 1px solid #d1fae5; font-size: 14px;">
+            <strong style="color: #065f46;">Reporting Officer Name:</strong>
+          </td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #d1fae5; text-align: right; font-weight: 600;">
+            {reportingEmployeeName}
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div style="background-color: #fef3c7; border-radius: 8px; padding: 20px; margin: 20px 0; border-left: 4px solid #f59e0b;">
+      <h3 style="margin: 0 0 16px 0; color: #92400e; font-size: 16px;">Login Credentials</h3>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr>
+          <td style="padding: 8px 0; border-bottom: 1px solid #fde68a; font-size: 14px;">
+            <strong style="color: #92400e;">Employee Email:</strong>
+          </td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #fde68a; text-align: right; font-weight: 600;">
+            {employeeEmail}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 0; border-bottom: 1px solid #fde68a; font-size: 14px;">
+            <strong style="color: #92400e;">Password:</strong>
+          </td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #fde68a; text-align: right; font-weight: 700; color: #b45309;">
+            {decryptedPassword}
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <p style="font-size: 14px; margin-top: 24px; color: #64748b;">
+      <strong>Updated by:</strong> {updatedByName} ({updatedByEmployeeCode})<br>
+      <strong>Date/Time:</strong> {updatedAt}
+    </p>
+
+    <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 30px 0;">
+
+    <p style="font-size: 12px; color: #94a3b8; text-align: center;">
+      This is an automated notification from the Admin Portal.<br>
+      Please do not reply directly to this email.
+    </p>
+
+    <div style="text-align: center; margin-top: 20px;">
+      <span style="display: inline-block; background-color: #123c35; color: white; padding: 8px 16px; border-radius: 6px; font-size: 14px; font-weight: 600;">
+        Jindal Stainless Limited
+      </span>
+    </div>
+  </div>
+
+  <div style="text-align: center; padding: 20px; color: #94a3b8; font-size: 12px;">
+    &copy; {year} Jindal Stainless Limited. All rights reserved.
+  </div>
+</body>
+</html>

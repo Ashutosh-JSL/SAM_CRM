@@ -1,0 +1,260 @@
+import type { NextAuthOptions } from 'next-auth';
+import CredentialsProvider from 'next-auth/providers/credentials';
+import * as sql from 'mssql';
+import { comparePassword } from '@/lib/aesEncryption';
+import { getConnection } from '@/lib/dbConnect';
+
+type LoginRow = {
+  Employee_Code: string | number;
+  Employee_Name: string | null;
+  Emp_Pwd: string | null;
+  E_MAIL: string | null;
+  Role_Desc: string | null;
+  Department_Name: string | null;
+  Reporting_Employee_Code: string | null;
+  Reporting_Name: string | null;
+};
+
+type AuthUser = {
+  id: string;
+  employeeCode: string;
+  name: string;
+  username: string;
+  email: string;
+  department: string;
+  reportingEmployeeCode: string;
+  reportingName: string;
+  role: string;
+  roles: string[];
+};
+
+type DarwainProfile = {
+  Department_Name: string | null;
+  Reporting_Employee_Code: string | null;
+  Reporting_Name: string | null;
+};
+
+function normalizeText(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+async function getDarwainProfile(employeeCode: string) {
+  const pool = await getConnection();
+  const result = await pool
+    .request()
+    .input('EmployeeCode', sql.NVarChar(20), employeeCode)
+    .query(`
+      SELECT TOP (1)
+        d.Department_Name,
+        ReportingTeam.ReportingOfficer AS Reporting_Employee_Code,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(ReportingDarwin.Full_Name)), N''),
+          NULLIF(LTRIM(RTRIM(CONCAT(
+            COALESCE(ReportingDarwin.First_Name + ' ', ''),
+            COALESCE(ReportingDarwin.Middle_Name + ' ', ''),
+            COALESCE(ReportingDarwin.Last_Name, '')
+          ))), N'')
+        ) AS Reporting_Name
+      FROM [Employee_DB].[dbo].[Darwain_Employee_Master] AS d
+      LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
+        ON ReportingTeam.EmployeeCode COLLATE DATABASE_DEFAULT =
+          d.Employee_Id COLLATE DATABASE_DEFAULT
+        AND ISNULL(ReportingTeam.IsActive, 1) = 1
+      LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS ReportingDarwin
+        ON ReportingDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
+          ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
+      WHERE d.Employee_Id COLLATE DATABASE_DEFAULT = @EmployeeCode COLLATE DATABASE_DEFAULT
+    `);
+
+  return result.recordset[0] as DarwainProfile | undefined;
+}
+
+export const authOptions: NextAuthOptions = {
+  providers: [
+    CredentialsProvider({
+      name: 'Credentials',
+      credentials: {
+        username: { label: 'Username', type: 'text' },
+        password: { label: 'Password', type: 'password' },
+      },
+      async authorize(credentials) {
+        if (!credentials?.username || !credentials?.password) {
+          throw new Error('Missing username or password');
+        }
+
+        try {
+          const login = credentials.username.trim();
+          const pool = await getConnection();
+          const result = await pool
+            .request()
+            .input('login', sql.NVarChar(100), login)
+            .query(`
+              SELECT
+                e.Employee_Code,
+                e.Employee_Name,
+                e.Emp_Pwd,
+                e.E_MAIL,
+                r.Role_Desc,
+                d.Department_Name,
+                ReportingTeam.ReportingOfficer AS Reporting_Employee_Code,
+                COALESCE(
+                  NULLIF(LTRIM(RTRIM(ReportingDarwin.Full_Name)), N''),
+                  NULLIF(LTRIM(RTRIM(CONCAT(
+                    COALESCE(ReportingDarwin.First_Name + ' ', ''),
+                    COALESCE(ReportingDarwin.Middle_Name + ' ', ''),
+                    COALESCE(ReportingDarwin.Last_Name, '')
+                  ))), N'')
+                ) AS Reporting_Name
+              FROM [Employee_DB].[dbo].[Employee_Master] e
+              LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] d
+                ON d.Employee_Id COLLATE DATABASE_DEFAULT = CAST(e.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT
+              LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
+                ON ReportingTeam.EmployeeCode COLLATE DATABASE_DEFAULT =
+                  CAST(e.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT
+                AND ISNULL(ReportingTeam.IsActive, 1) = 1
+              LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS ReportingDarwin
+                ON ReportingDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
+                  ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
+              LEFT JOIN dbo.Role_Auth er
+                ON er.UserID = CAST(e.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT
+                AND ISNULL(er.IsActive, 1) = 1
+              LEFT JOIN dbo.Role_Master r
+                ON r.Role_ID = er.Role_ID
+                AND ISNULL(r.IsActive, 1) = 1
+              WHERE (
+                CAST(e.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT = @login
+                OR e.E_MAIL COLLATE DATABASE_DEFAULT = @login
+              )
+              AND e.Status = 1
+            `);
+          const rows = result.recordset as LoginRow[];
+
+          if (rows.length === 0) {
+            throw new Error('User does not exist');
+          }
+
+          const user = rows[0];
+          const employeeCode = normalizeText(String(user.Employee_Code));
+
+          if (!employeeCode) {
+            throw new Error('Invalid user session');
+          }
+
+          if (!user.Emp_Pwd || !comparePassword(credentials.password, user.Emp_Pwd)) {
+            throw new Error('Invalid credentials');
+          }
+
+          const roles = Array.from(
+            new Set(
+              rows
+                .map((row) => normalizeText(row.Role_Desc))
+                .filter((role): role is string => Boolean(role)),
+            ),
+          );
+
+          if (roles.length === 0) {
+            throw new Error('No role assigned to this user');
+          }
+
+          const defaultRole = roles.includes('Admin')
+            ? 'Admin'
+            : roles.includes('Incharge')
+              ? 'Incharge'
+              : roles[0];
+
+          const authUser: AuthUser = {
+            id: employeeCode,
+            employeeCode,
+            name: normalizeText(user.Employee_Name) ?? employeeCode,
+            username: normalizeText(user.Employee_Name) ?? employeeCode,
+            email: normalizeText(user.E_MAIL) ?? '',
+            department: normalizeText(user.Department_Name) ?? '',
+            reportingEmployeeCode:
+              normalizeText(user.Reporting_Employee_Code) ?? '',
+            reportingName: normalizeText(user.Reporting_Name) ?? '',
+            role: defaultRole,
+            roles,
+          };
+
+          return authUser;
+        } catch (error: unknown) {
+          console.error('Auth Error:', error);
+          const message =
+            error instanceof Error ? error.message : 'Authentication failed';
+          throw new Error(message);
+        }
+      },
+    }),
+  ],
+  callbacks: {
+    async jwt({ token, user, trigger, session }) {
+      if (user) {
+        token.role = user.role;
+        token.roles = user.roles;
+        token.name = user.name;
+        token.username = user.username;
+        token.employeeCode = user.employeeCode;
+        token.department = user.department;
+        token.reportingEmployeeCode = user.reportingEmployeeCode;
+        token.reportingName = user.reportingName;
+      }
+
+      if (trigger === 'update' && session?.role) {
+        if (token.roles?.includes(session.role)) {
+          token.role = session.role;
+        } else {
+          console.error(
+            'JWT Callback: Role update failed - role not allowed or roles missing',
+            { tokenRoles: token.roles, requested: session.role },
+          );
+        }
+      }
+
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user) {
+        const employeeCode = String(token.employeeCode ?? token.sub ?? '');
+
+        if (employeeCode) {
+          const profile = await getDarwainProfile(employeeCode);
+          const department = normalizeText(String(token.department ?? ''));
+
+          token.department =
+            department ?? normalizeText(profile?.Department_Name) ?? '';
+          token.reportingEmployeeCode =
+            normalizeText(profile?.Reporting_Employee_Code) ?? '';
+          token.reportingName =
+            normalizeText(profile?.Reporting_Name) ?? '';
+        }
+
+        session.user.id =
+          typeof token.sub === 'string'
+            ? token.sub
+            : String(token.employeeCode ?? '');
+        session.user.role = String(token.role ?? '');
+        session.user.roles = Array.isArray(token.roles) ? token.roles : [];
+        session.user.name = String(token.name ?? token.username ?? '');
+        session.user.username = String(token.username ?? '');
+        session.user.employeeCode = String(token.employeeCode ?? '');
+        session.user.department = String(token.department ?? '');
+        session.user.reportingEmployeeCode = String(
+          token.reportingEmployeeCode ?? '',
+        );
+        session.user.reportingName = String(token.reportingName ?? '');
+      }
+
+      return session;
+    },
+  },
+  pages: {
+    signIn: '/login',
+  },
+  session: {
+    strategy: 'jwt',
+    maxAge: 8 * 60 * 60,
+    updateAge: 60 * 60,
+  },
+  secret: process.env.NEXTAUTH_SECRET,
+};
