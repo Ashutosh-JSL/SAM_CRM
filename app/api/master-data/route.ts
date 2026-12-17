@@ -1,241 +1,242 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import * as sql from 'mssql';
-import { authOptions } from '@/app/api/auth/[...nextauth]/options';
-import { getConnection } from '@/lib/dbConnect';
+import { hasRole } from '@/lib/roles';
+import { requireSession } from '@/lib/server/auth';
+import { ApiError, handleRouteError } from '@/lib/server/errors';
+import {
+  deactivateMasterData,
+  listMasterData,
+  lookupDarwinEmployeeProfile,
+  saveMasterData,
+  updateMasterData,
+  updateWeightTolerance,
+  type MasterEntityType,
+} from '@/lib/server/services/masterDataService';
+import {
+  optionalTrimmedString,
+  parseJsonBody,
+  requirePositiveDecimal,
+  requirePositiveInt,
+  requireTrimmedString,
+} from '@/lib/server/validation';
+import { MAX_WEIGHT_TOLERANCE_KG } from '@/lib/server/weightToleranceStore';
 
-type MasterDataRequest = {
-  type?: string;
-  name?: string;
-  employeeId?: string;
-  role?: string;
-};
+function parseMasterEntityType(raw: unknown): MasterEntityType {
+  const normalized =
+    typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (
+    normalized === 'shift' ||
+    normalized === 'work-center' ||
+    normalized === 'employee' ||
+    normalized === 'function'
+  ) {
+    return normalized;
+  }
 
-type ShiftRecord = {
-  ShiftID: number;
-  ShiftName: string | null;
-};
-
-type WorkCenterRecord = {
-  WorkCenterID: number;
-  WorkCenterName: string | null;
-};
-
-type EmployeeRecord = {
-  EmployeeID: string;
-  EmployeeName: string | null;
-  Role: string | null;
-};
-
-function normalizeName(value: string | undefined) {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
+  throw new ApiError(400, 'Master data type is invalid.');
 }
-export async function GET() {
+
+export async function GET(req: Request) {
   try {
-    const pool = await getConnection();
-    const result = await pool.request().query(`
-      SELECT ShiftID, ShiftName
-      FROM dbo.Shifts
-      WHERE ISNULL(IsActive, 1) = 1
-      ORDER BY ShiftName
+    const auth = await requireSession();
+    if (!auth.ok) {
+      return auth.response;
+    }
 
-      SELECT WorkCenterID, WorkCenterName
-      FROM dbo.WorkCenters
-      WHERE ISNULL(IsActive, 1) = 1
-      ORDER BY WorkCenterName
+    const { searchParams } = new URL(req.url);
+    const lookupEmployeeId = optionalTrimmedString(
+      searchParams.get('lookupEmployeeId'),
+      'Employee ID',
+      50,
+    );
 
-      SELECT EmployeeID, EmployeeName, Role
-      FROM dbo.Employees
-      WHERE ISNULL(IsActive, 1) = 1
-      ORDER BY EmployeeName, EmployeeID
-    `);
-    const recordsets = result.recordsets as [
-      sql.IRecordSet<ShiftRecord>,
-      sql.IRecordSet<WorkCenterRecord>,
-      sql.IRecordSet<EmployeeRecord>,
-    ];
+    if (lookupEmployeeId) {
+      const employee = await lookupDarwinEmployeeProfile(lookupEmployeeId);
+      return NextResponse.json({
+        success: true,
+        employee,
+      });
+    }
 
+    const data = await listMasterData();
     return NextResponse.json({
       success: true,
-      shifts: recordsets[0],
-      workCenters: recordsets[1],
-      employees: recordsets[2],
+      ...data,
     });
   } catch (error) {
-    console.error('Master Data GET Error:', error);
-
-    return NextResponse.json(
-      { success: false, message: 'Unable to load master data.' },
-      { status: 500 },
+    return handleRouteError(
+      error,
+      'Master Data GET Error',
+      'Unable to load master data.',
     );
   }
 }
+
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionEmployeeCode = session?.user.employeeCode || session?.user.id;
+    const auth = await requireSession();
+    if (!auth.ok) {
+      return auth.response;
+    }
 
-    if (!sessionEmployeeCode) {
-      return NextResponse.json(
-        { success: false, message: 'Please sign in again.' },
-        { status: 401 },
+    const body = await parseJsonBody<{
+      type?: unknown;
+      name?: unknown;
+      employeeId?: unknown;
+      role?: unknown;
+      toleranceKg?: unknown;
+    }>(req);
+
+    const rawType = optionalTrimmedString(body.type, 'Master data type', 30);
+    const type = rawType?.toLowerCase();
+
+    if (type === 'tolerance') {
+      if (!hasRole(auth.roles, 'Admin')) {
+        throw new ApiError(
+          403,
+          'Only admins can update the weight tolerance limit.',
+        );
+      }
+
+      const toleranceKg = requirePositiveDecimal(
+        body.toleranceKg,
+        'Weight tolerance (kg)',
+        MAX_WEIGHT_TOLERANCE_KG,
       );
-    }
-    const body = (await req.json()) as MasterDataRequest;
-    const type = body.type?.trim().toLowerCase();
-    const name = normalizeName(body.name);
-    const employeeId = normalizeName(body.employeeId);
-    const role = normalizeName(body.role);
-    const crBy = sessionEmployeeCode;
-
-    if (type !== 'employee' && !name) {
-      return NextResponse.json(
-        { success: false, message: 'Name is required.' },
-        { status: 400 },
-      );
-    }
-    const pool = await getConnection();
-
-    if (type === 'shift') {
-      const existing = await pool
-        .request()
-        .input('ShiftName', sql.VarChar(10), name)
-        .query(`
-          SELECT ShiftID
-          FROM dbo.Shifts
-          WHERE ShiftName = @ShiftName AND ISNULL(IsActive, 1) = 1
-        `);
-
-      if (existing.recordset.length > 0) {
-        return NextResponse.json(
-          { success: false, message: 'This shift already exists.' },
-          { status: 409 },
-        );
-      }
-      const result = await pool
-        .request()
-        .input('ShiftName', sql.VarChar(10), name)
-        .input('CrBy', sql.VarChar(20), crBy)
-        .query(`
-          INSERT INTO dbo.Shifts (ShiftName, CrBy, CrDt, IsActive)
-          OUTPUT INSERTED.ShiftID, INSERTED.ShiftName
-          VALUES (@ShiftName, @CrBy, GETDATE(), 1)
-        `);
-      return NextResponse.json({
-        success: true,
-        message: 'Shift saved successfully.',
-        item: result.recordset[0],
-      });
-    }
-
-    if (type === 'employee') {
-      if (!employeeId) {
-        return NextResponse.json(
-          { success: false, message: 'Employee ID is required.' },
-          { status: 400 },
-        );
-      }
-
-      if (!name) {
-        return NextResponse.json(
-          { success: false, message: 'Employee name is required.' },
-          { status: 400 },
-        );
-      }
-
-      const existing = await pool
-        .request()
-        .input('EmployeeID', sql.VarChar(20), employeeId)
-        .query(`
-          SELECT EmployeeID
-          FROM dbo.Employees
-          WHERE EmployeeID = @EmployeeID AND ISNULL(IsActive, 1) = 1
-        `);
-
-      if (existing.recordset.length > 0) {
-        return NextResponse.json(
-          { success: false, message: 'This employee already exists.' },
-          { status: 409 },
-        );
-      }
-      const result = await pool
-        .request()
-        .input('EmployeeID', sql.VarChar(20), employeeId)
-        .input('EmployeeName', sql.VarChar(100), name)
-        .input('Role', sql.VarChar(50), role)
-        .input('CrBy', sql.VarChar(20), crBy)
-        .query(`
-          INSERT INTO dbo.Employees (
-            EmployeeID,
-            EmployeeName,
-            Role,
-            CrBy,
-            CrDt,
-            IsActive
-          )
-          OUTPUT INSERTED.EmployeeID, INSERTED.EmployeeName, INSERTED.Role
-          VALUES (
-            @EmployeeID,
-            @EmployeeName,
-            @Role,
-            @CrBy,
-            GETDATE(),
-            1
-          )
-        `);
+      const result = await updateWeightTolerance(auth.employeeCode, toleranceKg);
 
       return NextResponse.json({
         success: true,
-        message: 'Employee saved successfully.',
-        item: result.recordset[0],
+        ...result,
       });
     }
 
-    if (type === 'work-center') {
-      const existing = await pool
-        .request()
-        .input('WorkCenterName', sql.VarChar(100), name)
-        .query(`
-          SELECT WorkCenterID
-          FROM dbo.WorkCenters
-          WHERE WorkCenterName = @WorkCenterName AND ISNULL(IsActive, 1) = 1
-        `);
-
-      if (existing.recordset.length > 0) {
-        return NextResponse.json(
-          { success: false, message: 'This work center already exists.' },
-          { status: 409 },
-        );
-      }
-
-      const result = await pool
-        .request()
-        .input('WorkCenterName', sql.VarChar(100), name)
-        .input('CrBy', sql.VarChar(20), crBy)
-        .query(`
-          INSERT INTO dbo.WorkCenters (WorkCenterName, CrBy, CrDt, IsActive)
-          OUTPUT INSERTED.WorkCenterID, INSERTED.WorkCenterName
-          VALUES (@WorkCenterName, @CrBy, GETDATE(), 1)
-        `);
-
-      return NextResponse.json({
-        success: true,
-        message: 'Work center saved successfully.',
-        item: result.recordset[0],
-      });
-    }
-
-    return NextResponse.json(
-      { success: false, message: 'Master data type is invalid.' },
-      { status: 400 },
+    const entityType = parseMasterEntityType(type);
+    const maxNameLength = entityType === 'shift' ? 10 : 100;
+    const name = optionalTrimmedString(
+      body.name,
+      entityType === 'employee'
+        ? 'Employee name'
+        : entityType === 'function'
+          ? 'Function name'
+          : 'Name',
+      maxNameLength,
     );
-  } catch (error) {
-    console.error('Master Data POST Error:', error);
+    const employeeId = optionalTrimmedString(
+      body.employeeId,
+      'Employee ID',
+      50,
+    );
+    const role = optionalTrimmedString(body.role, 'Role', 50);
 
-    return NextResponse.json(
-      { success: false, message: 'Unable to save master data.' },
-      { status: 500 },
+    const result = await saveMasterData(auth.employeeCode, {
+      type: entityType,
+      name,
+      employeeId,
+      role,
+    });
+
+    return NextResponse.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    return handleRouteError(
+      error,
+      'Master Data POST Error',
+      'Unable to save master data.',
+    );
+  }
+}
+
+export async function PATCH(req: Request) {
+  try {
+    const auth = await requireSession('Admin');
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const body = await parseJsonBody<{
+      type?: unknown;
+      id?: unknown;
+      name?: unknown;
+      role?: unknown;
+    }>(req);
+
+    const entityType = parseMasterEntityType(body.type);
+
+    if (entityType === 'employee') {
+      const id = requireTrimmedString(body.id, 'Employee ID', 50);
+      const role = optionalTrimmedString(body.role, 'Role', 50);
+      const result = await updateMasterData(auth.employeeCode, {
+        type: entityType,
+        id,
+        role,
+      });
+      return NextResponse.json({
+        success: true,
+        ...result,
+      });
+    }
+
+    const id = requirePositiveInt(body.id, 'Record ID');
+    const maxNameLength = entityType === 'shift' ? 10 : 100;
+    const fieldLabel =
+      entityType === 'function'
+        ? 'Function name'
+        : entityType === 'shift'
+          ? 'Shift name'
+          : 'Work center name';
+    const name = requireTrimmedString(body.name, fieldLabel, maxNameLength);
+
+    const result = await updateMasterData(auth.employeeCode, {
+      type: entityType,
+      id,
+      name,
+    });
+
+    return NextResponse.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    return handleRouteError(
+      error,
+      'Master Data PATCH Error',
+      'Unable to update master data record.',
+    );
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const auth = await requireSession('Admin');
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const { searchParams } = new URL(req.url);
+    const entityType = parseMasterEntityType(searchParams.get('type'));
+    const rawId = requireTrimmedString(
+      searchParams.get('id'),
+      'Record ID',
+      50,
+    );
+
+    const result = await deactivateMasterData(
+      auth.employeeCode,
+      entityType,
+      rawId,
+    );
+
+    return NextResponse.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    return handleRouteError(
+      error,
+      'Master Data DELETE Error',
+      'Unable to deactivate master data record.',
     );
   }
 }

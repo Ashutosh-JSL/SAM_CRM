@@ -1,15 +1,16 @@
 
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
+import { getMailConfig } from "@/lib/config";
 
-// Configuration from environment
-const MAIL_API_USER = process.env.MAIL_API_USER || "";
-const MAIL_API_PASSWORD = process.env.MAIL_API_PASSWORD || "";
-const MAIL_API_REGISTRY_KEY = process.env.MAIL_API_REGISTRY_KEY || "";
-const MAIL_API_APP_ID = process.env.MAIL_API_APP_ID || "";
-const MAIL_API_BASE_URL = process.env.MAIL_API_BASE_URL || "https://jajitapps.jindalstainless.com:9234";
+const mailConfig = getMailConfig();
+const MAIL_API_USER = mailConfig.user;
+const MAIL_API_PASSWORD = mailConfig.password;
+const MAIL_API_REGISTRY_KEY = mailConfig.registryKey;
+const MAIL_API_APP_ID = mailConfig.appId;
+const MAIL_API_BASE_URL = mailConfig.baseUrl;
 
 // SSL verification - disable for corporate proxy/Zscaler environments
-const SKIP_SSL_VERIFY = process.env.MAIL_API_SKIP_SSL_VERIFY === "true";
+const SKIP_SSL_VERIFY = mailConfig.skipSslVerify;
 
 // Network resilience configuration
 const FETCH_TIMEOUT_MS = 15_000; // 15 second timeout
@@ -215,7 +216,7 @@ async function getAuthToken(): Promise<string> {
     expiresAt: Date.now() + expiresIn * 1000,
   };
 
-  console.log("Mail API: Token acquired successfully", token);
+  console.log("Mail API: Token acquired successfully");
   return token;
 }
 
@@ -251,7 +252,7 @@ export interface EmailResponse {
   messageId?: string;
   apiResponse?: {
     statusCode: number;
-    data?: any;
+    data?: unknown;
   };
 
   // Request Details
@@ -380,14 +381,19 @@ export async function sendEmail(options: EmailOptions): Promise<EmailResponse> {
         endpoint: MAIL_API_BASE_URL,
       },
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     const duration = Date.now() - startTime;
     const errorTimestamp = new Date().toISOString();
-
-    const cause = error.cause
-      ? ` | Cause: ${error.cause?.message || error.cause?.code || error.cause}`
-      : "";
-    const fullError = error.message + cause;
+    const err = error as {
+      message?: string;
+      code?: string;
+      cause?: { message?: string; code?: string };
+    };
+    const errorMessage =
+      err?.message || (error instanceof Error ? error.message : String(error));
+    const causeText = err?.cause?.message || err?.cause?.code;
+    const cause = causeText ? ` | Cause: ${causeText}` : "";
+    const fullError = `${errorMessage}${cause}`;
 
     console.error(`[Mail API] Failed to send email to ${toEmailForLog}:`, fullError);
 
@@ -415,9 +421,9 @@ export async function sendEmail(options: EmailOptions): Promise<EmailResponse> {
         endpoint: MAIL_API_BASE_URL,
       },
       error: {
-        message: error.message,
-        code: error.code || error.cause?.code,
-        cause: error.cause?.message || error.cause?.code,
+        message: errorMessage,
+        code: err?.code || err?.cause?.code,
+        cause: causeText,
         timestamp: errorTimestamp,
       },
     };

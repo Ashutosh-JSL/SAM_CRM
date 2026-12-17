@@ -1,8 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import AlertBanner from '../components/AlertBanner';
 import AppShell from '../components/AppShell';
-import { hasRole, masterRoles } from '@/lib/roles';
+import FieldError from '../components/FieldError';
+import {
+  FieldErrors,
+  hasFieldErrors,
+  validateEmployeeCode,
+} from '../lib/formValidation';
+import { hasRole } from '@/lib/roles';
+
+type RoleOption = {
+  Role_ID: number;
+  Role_Desc: string;
+};
 
 type RoleAssignment = {
   RoleAuth_ID: number;
@@ -14,92 +26,255 @@ type RoleAssignment = {
   CrDt: string | null;
 };
 
+type GroupedRoleAssignment = {
+  UserID: string;
+  Employee_Name: string | null;
+  roles: Array<{
+    RoleAuth_ID: number;
+    Role_ID: number;
+    Role_Desc: string;
+    CrBy: string | null;
+    CrDt: string | null;
+  }>;
+  latestCrBy: string | null;
+  latestCrDt: string | null;
+};
+
+function groupRoleAssignmentsByUser(
+  assignments: RoleAssignment[],
+): GroupedRoleAssignment[] {
+  const byUser = new Map<string, GroupedRoleAssignment>();
+
+  for (const assignment of assignments) {
+    const trimmedUserId = assignment.UserID.trim();
+    const key = trimmedUserId.toUpperCase();
+    let entry = byUser.get(key);
+
+    if (!entry) {
+      entry = {
+        UserID: trimmedUserId || assignment.UserID,
+        Employee_Name: assignment.Employee_Name,
+        roles: [],
+        latestCrBy: assignment.CrBy,
+        latestCrDt: assignment.CrDt,
+      };
+      byUser.set(key, entry);
+    } else if (!entry.Employee_Name && assignment.Employee_Name) {
+      entry.Employee_Name = assignment.Employee_Name;
+    }
+
+    if (!entry.roles.some((item) => item.Role_ID === assignment.Role_ID)) {
+      entry.roles.push({
+        RoleAuth_ID: assignment.RoleAuth_ID,
+        Role_ID: assignment.Role_ID,
+        Role_Desc: assignment.Role_Desc,
+        CrBy: assignment.CrBy,
+        CrDt: assignment.CrDt,
+      });
+    }
+
+    if (
+      assignment.CrDt &&
+      (!entry.latestCrDt || assignment.CrDt > entry.latestCrDt)
+    ) {
+      entry.latestCrDt = assignment.CrDt;
+      entry.latestCrBy = assignment.CrBy;
+    }
+  }
+
+  return Array.from(byUser.values());
+}
+
+function getRoleBadgeClasses(roleDesc: string): string {
+  if (roleDesc.trim().toLowerCase() === 'admin') {
+    return 'inline-flex items-center rounded-md bg-[#113831]/10 px-2.5 py-0.5 text-xs font-medium text-[#113831] ring-1 ring-inset ring-[#113831]/20';
+  }
+  return 'inline-flex items-center rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800 ring-1 ring-inset ring-slate-200';
+}
+
+function RoleBadgeList({
+  roles,
+}: {
+  roles: GroupedRoleAssignment['roles'];
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {roles.map((roleItem) => {
+        const auditTooltip = [
+          roleItem.CrBy ? `By ${roleItem.CrBy}` : null,
+          roleItem.CrDt,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        return (
+          <span
+            key={roleItem.RoleAuth_ID}
+            title={auditTooltip || undefined}
+            className={getRoleBadgeClasses(roleItem.Role_Desc)}
+          >
+            {roleItem.Role_Desc}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 type RoleMasterResponse = {
   success?: boolean;
   message?: string;
   roles?: string[];
+  roleRecords?: RoleOption[];
+  employee?: {
+    EmployeeID: string;
+    EmployeeName: string;
+  } | null;
   assignments?: RoleAssignment[];
   assignment?: RoleAssignment;
 };
 
+type RoleFormField = 'employeeId' | 'role';
+type EmployeeLookupStatus = 'idle' | 'loading' | 'found' | 'not-found';
+
 export default function RoleMasterPage() {
   const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
-  const [roleOptions, setRoleOptions] = useState<string[]>([...masterRoles]);
+  const [roleOptions, setRoleOptions] = useState<RoleOption[]>([]);
   const [employeeId, setEmployeeId] = useState('');
-  const [role, setRole] = useState<string>(masterRoles[0]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [employeeName, setEmployeeName] = useState('');
+  const [lookupStatus, setLookupStatus] =
+    useState<EmployeeLookupStatus>('idle');
+  const [roleId, setRoleId] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<RoleFormField>>(
+    {},
+  );
+  const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [editingGroup, setEditingGroup] =
+    useState<GroupedRoleAssignment | null>(null);
+  const [editingRoleIds, setEditingRoleIds] = useState<number[]>([]);
+  const [editModalError, setEditModalError] = useState('');
+  const [isUpdatingRoles, setIsUpdatingRoles] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  const loadRoles = async () => {
-    setIsLoading(true);
-    setError('');
-
+  const syncRoles = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch('/api/role-master');
+      const response = await fetch('/api/role-master', { signal });
       const data = (await response.json()) as RoleMasterResponse;
 
       if (!response.ok) {
         throw new Error(data.message ?? 'Unable to load roles.');
       }
 
+      const nextRoleOptions = data.roleRecords ?? [];
       setAssignments(data.assignments ?? []);
-      setRoleOptions(data.roles?.length ? data.roles : [...masterRoles]);
+      setRoleOptions(nextRoleOptions);
+      setRoleId((current) =>
+        current &&
+        nextRoleOptions.some((item) => String(item.Role_ID) === current)
+          ? current
+          : '',
+      );
     } catch (loadError) {
+      if (loadError instanceof DOMException && loadError.name === 'AbortError') {
+        return;
+      }
+
       setError(
         loadError instanceof Error ? loadError.message : 'Unable to load roles.',
       );
     } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    let ignore = false;
-
-    async function loadInitialRoles() {
-      setIsLoading(true);
-      setError('');
-
-      try {
-        const response = await fetch('/api/role-master');
-        const data = (await response.json()) as RoleMasterResponse;
-
-        if (!response.ok) {
-          throw new Error(data.message ?? 'Unable to load roles.');
-        }
-
-        if (!ignore) {
-          setAssignments(data.assignments ?? []);
-          setRoleOptions(data.roles?.length ? data.roles : [...masterRoles]);
-        }
-      } catch (loadError) {
-        if (!ignore) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'Unable to load roles.',
-          );
-        }
-      } finally {
-        if (!ignore) {
-          setIsLoading(false);
-        }
+      if (!signal?.aborted) {
+        setIsLoading(false);
       }
     }
+  }, []);
 
-    loadInitialRoles();
+  const loadRoles = useCallback(async () => {
+    setIsLoading(true);
+    setError('');
+    await syncRoles();
+  }, [syncRoles]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void syncRoles(controller.signal);
+    return () => controller.abort();
+  }, [syncRoles]);
+
+  useEffect(() => {
+    const trimmedEmployeeId = employeeId.trim();
+
+    if (
+      !trimmedEmployeeId ||
+      validateEmployeeCode(trimmedEmployeeId, 'Employee ID', 20)
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `/api/role-master?lookupEmployeeId=${encodeURIComponent(
+            trimmedEmployeeId,
+          )}`,
+          { signal: controller.signal },
+        );
+        const data = (await response.json()) as RoleMasterResponse;
+
+        if (!controller.signal.aborted) {
+          const foundName =
+            response.ok && data.employee?.EmployeeName
+              ? data.employee.EmployeeName
+              : '';
+          setEmployeeName(foundName);
+          setLookupStatus(foundName ? 'found' : 'not-found');
+        }
+      } catch (lookupError) {
+        if (
+          lookupError instanceof DOMException &&
+          lookupError.name === 'AbortError'
+        ) {
+          return;
+        }
+
+        if (!controller.signal.aborted) {
+          setEmployeeName('');
+          setLookupStatus('not-found');
+        }
+      }
+    }, 300);
 
     return () => {
-      ignore = true;
+      controller.abort();
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [employeeId]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError('');
     setMessage('');
+
+    const nextErrors: FieldErrors<RoleFormField> = {
+      employeeId: validateEmployeeCode(employeeId, 'Employee ID', 20),
+      role: !roleId ? 'Role is required.' : undefined,
+    };
+    setFieldErrors(nextErrors);
+
+    if (hasFieldErrors(nextErrors)) {
+      const firstInvalid = nextErrors.employeeId
+        ? 'role-employee-id'
+        : 'role-select';
+      document.getElementById(firstInvalid)?.focus();
+      return;
+    }
+
+    const selectedRole = roleOptions.find(
+      (item) => String(item.Role_ID) === roleId,
+    );
     setIsSaving(true);
 
     try {
@@ -108,7 +283,11 @@ export default function RoleMasterPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ employeeId, role }),
+        body: JSON.stringify({
+          employeeId: employeeId.trim(),
+          roleId: Number(roleId),
+          role: selectedRole?.Role_Desc,
+        }),
       });
       const data = (await response.json()) as RoleMasterResponse;
 
@@ -119,7 +298,10 @@ export default function RoleMasterPage() {
 
       setMessage(data.message ?? 'Role assigned successfully.');
       setEmployeeId('');
-      setRole(masterRoles[0]);
+      setEmployeeName('');
+      setLookupStatus('idle');
+      setRoleId('');
+      setFieldErrors({});
       await loadRoles();
     } catch {
       setError('Could not reach the role master service.');
@@ -128,150 +310,598 @@ export default function RoleMasterPage() {
     }
   };
 
+  const handleOpenEditRoles = (group: GroupedRoleAssignment) => {
+    setError('');
+    setMessage('');
+    setEditModalError('');
+    setEditingGroup(group);
+    setEditingRoleIds(group.roles.map((item) => item.Role_ID));
+  };
+
+  const handleToggleEditingRole = (targetRoleId: number) => {
+    setEditModalError('');
+    setEditingRoleIds((current) =>
+      current.includes(targetRoleId)
+        ? current.filter((id) => id !== targetRoleId)
+        : [...current, targetRoleId],
+    );
+  };
+
+  const handleSaveEditedRoles = async () => {
+    if (!editingGroup) {
+      return;
+    }
+
+    setEditModalError('');
+    setError('');
+    setMessage('');
+    setIsUpdatingRoles(true);
+
+    try {
+      const response = await fetch('/api/role-master', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          employeeId: editingGroup.UserID,
+          roleIds: editingRoleIds,
+        }),
+      });
+      const data = (await response.json()) as RoleMasterResponse;
+
+      if (!response.ok) {
+        setEditModalError(data.message ?? 'Unable to update user roles.');
+        return;
+      }
+
+      setEditingGroup(null);
+      setEditingRoleIds([]);
+      setMessage(
+        data.message ?? `Updated roles for employee ${editingGroup.UserID}.`,
+      );
+      await loadRoles();
+    } catch {
+      setEditModalError('Could not reach the role master service.');
+    } finally {
+      setIsUpdatingRoles(false);
+    }
+  };
+
+  const groupedAssignments = groupRoleAssignmentsByUser(assignments);
+
   return (
     <AppShell pageTitle="Role Master">
       {(user) =>
         hasRole(user.roles, 'Admin') ? (
-        <section className="w-full px-3 py-6 sm:px-5 lg:px-8">
-          <div className="mb-6 rounded-lg border border-slate-200 bg-white px-5 py-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
+            <div className="mb-6 flex flex-col gap-3 border-b border-slate-200 pb-5 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="text-2xl font-semibold text-slate-950">
+                <h2 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
                   Role Master
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Assign Admin, Incharge, or Approval access to active employees.
+                <p className="mt-1 text-sm text-slate-600">
+                  Assign active roles from Role Master to employees.
                 </p>
               </div>
-              <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
-                Assignments: {assignments.length}
-              </span>
+              <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-xs">
+                <div className="px-4 py-2.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                    Assigned Users
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900">
+                    {groupedAssignments.length}
+                  </p>
+                </div>
+                <div className="px-4 py-2.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                    Total Roles
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#113831]">
+                    {assignments.length}
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
 
-          {error ? (
-            <p className="mb-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {error}
-            </p>
-          ) : null}
+            <AlertBanner tone="error" message={error} />
+            <AlertBanner tone="success" message={message} />
 
-          {message ? (
-            <p className="mb-5 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-              {message}
-            </p>
-          ) : null}
-
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.08)]"
-          >
-            <div className="grid gap-4 md:grid-cols-[minmax(260px,1fr)_240px_auto] md:items-end xl:grid-cols-[minmax(420px,1fr)_280px_auto]">
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-slate-700">
-                  Employee ID
-                </span>
-                <input
-                  type="text"
-                  required
-                  maxLength={20}
-                  value={employeeId}
-                  onChange={(event) => setEmployeeId(event.target.value)}
-                  className="h-11 w-full rounded-md border border-slate-300 px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                  placeholder="90012026"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-slate-700">
-                  Role
-                </span>
-                <select
-                  required
-                  value={role}
-                  onChange={(event) => setRole(event.target.value)}
-                  className="h-11 w-full rounded-md border border-slate-300 bg-white px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                >
-                  {roleOptions.map((roleOption) => (
-                    <option key={roleOption} value={roleOption}>
-                      {roleOption}
+            <form
+              noValidate
+              onSubmit={handleSubmit}
+              className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-[minmax(200px,1fr)_minmax(240px,1.2fr)_220px_auto] lg:items-start">
+                <div>
+                  <label
+                    htmlFor="role-employee-id"
+                    className="mb-1.5 block text-xs font-medium text-slate-700"
+                  >
+                    Employee ID *
+                  </label>
+                  <input
+                    id="role-employee-id"
+                    type="text"
+                    required
+                    maxLength={20}
+                    value={employeeId}
+                    aria-invalid={Boolean(fieldErrors.employeeId)}
+                    aria-describedby={
+                      fieldErrors.employeeId
+                        ? 'role-employee-id-error'
+                        : 'role-employee-lookup-hint'
+                    }
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setEmployeeId(nextValue);
+                      const nextFormatError = validateEmployeeCode(
+                        nextValue,
+                        'Employee ID',
+                        20,
+                      );
+                      if (!nextValue.trim() || nextFormatError) {
+                        setEmployeeName('');
+                        setLookupStatus('idle');
+                      } else {
+                        setEmployeeName('');
+                        setLookupStatus('loading');
+                      }
+                      if (fieldErrors.employeeId) {
+                        setFieldErrors((current) => ({
+                          ...current,
+                          employeeId: nextFormatError,
+                        }));
+                      }
+                    }}
+                    onBlur={() =>
+                      setFieldErrors((current) => ({
+                        ...current,
+                        employeeId: validateEmployeeCode(
+                          employeeId,
+                          'Employee ID',
+                          20,
+                        ),
+                      }))
+                    }
+                    className={`h-11 w-full rounded-lg border bg-white px-3 font-mono text-base text-slate-900 outline-none transition-colors duration-150 sm:h-10 sm:text-sm ${
+                      fieldErrors.employeeId
+                        ? 'border-red-300 focus:border-red-500 focus:ring-2 focus:ring-red-100'
+                        : 'border-slate-200 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15'
+                    }`}
+                    placeholder="90012026"
+                  />
+                  <FieldError
+                    id="role-employee-id-error"
+                    message={fieldErrors.employeeId}
+                  />
+                  {!fieldErrors.employeeId ? (
+                    <p
+                      id="role-employee-lookup-hint"
+                      className={`mt-1 text-xs ${
+                        lookupStatus === 'found'
+                          ? 'text-emerald-700'
+                          : lookupStatus === 'not-found'
+                            ? 'text-amber-700'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {lookupStatus === 'loading'
+                        ? 'Looking up employee...'
+                        : lookupStatus === 'found'
+                          ? 'Active employee verified.'
+                          : lookupStatus === 'not-found'
+                            ? 'No active employee found for this ID.'
+                            : 'Enter employee ID to view employee name.'}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label
+                    htmlFor="role-employee-name"
+                    className="mb-1.5 block text-xs font-medium text-slate-700"
+                  >
+                    Employee Name
+                  </label>
+                  <input
+                    id="role-employee-name"
+                    type="text"
+                    readOnly
+                    value={employeeName}
+                    placeholder={
+                      lookupStatus === 'loading'
+                        ? 'Looking up employee...'
+                        : 'Auto-filled from Employee Master'
+                    }
+                    className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50/80 px-3 text-base text-slate-700 outline-none sm:h-10 sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="role-select"
+                    className="mb-1.5 block text-xs font-medium text-slate-700"
+                  >
+                    Role *
+                  </label>
+                  <select
+                    id="role-select"
+                    required
+                    disabled={isLoading || roleOptions.length === 0}
+                    value={roleId}
+                    aria-invalid={Boolean(fieldErrors.role)}
+                    aria-describedby={
+                      fieldErrors.role ? 'role-select-error' : undefined
+                    }
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setRoleId(nextValue);
+                      if (fieldErrors.role) {
+                        setFieldErrors((current) => ({
+                          ...current,
+                          role: !nextValue ? 'Role is required.' : undefined,
+                        }));
+                      }
+                    }}
+                    onBlur={() =>
+                      setFieldErrors((current) => ({
+                        ...current,
+                        role: !roleId ? 'Role is required.' : undefined,
+                      }))
+                    }
+                    className={`h-11 w-full rounded-lg border bg-white px-3 text-base text-slate-900 outline-none transition-colors duration-150 disabled:bg-slate-50 disabled:text-slate-500 sm:h-10 sm:text-sm ${
+                      fieldErrors.role
+                        ? 'border-red-300 focus:border-red-500 focus:ring-2 focus:ring-red-100'
+                        : 'border-slate-200 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15'
+                    }`}
+                  >
+                    <option value="">
+                      {isLoading
+                        ? 'Loading roles...'
+                        : roleOptions.length === 0
+                          ? 'No active roles found'
+                          : 'Select role'}
                     </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="submit"
-                disabled={isSaving || isLoading}
-                className="h-11 rounded-md bg-[#123c35] px-5 text-sm font-semibold text-white transition hover:bg-[#0f302b] disabled:cursor-not-allowed disabled:bg-slate-400"
-              >
-                {isSaving ? 'Saving...' : 'Assign Role'}
-              </button>
-            </div>
-          </form>
-
-          <section className="mt-8 rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.06)]">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">Role Assignment Grid</h2>
-              <span className="text-xs font-semibold text-slate-500">
-                Active assignments
-              </span>
-            </div>
-            <div className="overflow-x-auto rounded-md border border-slate-200">
-              <table className="w-full min-w-[960px] border-collapse text-left text-sm">
-                <thead className="bg-[#f8faf9] text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Employee ID</th>
-                    <th className="px-4 py-3 font-semibold">Employee Name</th>
-                    <th className="px-4 py-3 font-semibold">Role</th>
-                    <th className="px-4 py-3 font-semibold">Created By</th>
-                    <th className="px-4 py-3 font-semibold">Created Date</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {assignments.length > 0 ? (
-                    assignments.map((assignment) => (
-                      <tr
-                        key={assignment.RoleAuth_ID}
-                        className="transition hover:bg-[#f8faf9]"
+                    {roleOptions.map((roleOption) => (
+                      <option
+                        key={roleOption.Role_ID}
+                        value={String(roleOption.Role_ID)}
                       >
-                        <td className="px-4 py-3 font-semibold text-slate-800">
-                          {assignment.UserID}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {assignment.Employee_Name ?? '-'}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {assignment.Role_Desc}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {assignment.CrBy ?? '-'}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          {assignment.CrDt ?? '-'}
+                        {roleOption.Role_Desc}
+                      </option>
+                    ))}
+                  </select>
+                  <FieldError
+                    id="role-select-error"
+                    message={fieldErrors.role}
+                  />
+                </div>
+                <div className="md:pt-[22px]">
+                  <button
+                    type="submit"
+                    disabled={isSaving || isLoading}
+                    aria-busy={isSaving}
+                    className="h-11 w-full cursor-pointer rounded-lg bg-[#113831] px-5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#0c2924] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-10 md:w-auto"
+                  >
+                    {isSaving ? 'Saving...' : 'Assign Role'}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Role Assignments
+                </h3>
+                <span className="text-xs text-slate-600">
+                  {isLoading
+                    ? 'Loading...'
+                    : `${groupedAssignments.length} users · ${assignments.length} roles`}
+                </span>
+              </div>
+
+              {/* Mobile Card View */}
+              <div className="divide-y divide-slate-200 md:hidden">
+                {isLoading && groupedAssignments.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-sm text-slate-500">
+                    Loading role assignments...
+                  </div>
+                ) : groupedAssignments.length > 0 ? (
+                  groupedAssignments.map((group) => (
+                    <article
+                      key={group.UserID}
+                      className="space-y-2.5 p-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-semibold text-[#113831]">
+                          {group.UserID}
+                        </p>
+                        <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                          {group.Employee_Name ?? '-'}
+                        </p>
+                      </div>
+                      <RoleBadgeList roles={group.roles} />
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span>
+                          By{' '}
+                          <span className="font-mono text-slate-700">
+                            {group.latestCrBy ?? '-'}
+                          </span>
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {group.latestCrDt ?? '-'}
+                        </span>
+                      </div>
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditRoles(group)}
+                          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#113831] hover:text-[#113831]"
+                        >
+                          Edit Roles
+                        </button>
+                      </div>
+                    </article>
+                  ))
+                ) : (
+                  <div className="px-4 py-8 text-center text-sm text-slate-500">
+                    No active role assignments found.
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop Table View */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[940px] border-collapse text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-medium uppercase tracking-wider text-slate-600">
+                    <tr>
+                      <th scope="col" className="px-4 py-3">
+                        Employee ID
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Employee Name
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Assigned Roles
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Updated By
+                      </th>
+                      <th scope="col" className="px-4 py-3">
+                        Updated Date
+                      </th>
+                      <th scope="col" className="px-4 py-3 text-right">
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {isLoading && groupedAssignments.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-4 py-8 text-center text-sm text-slate-500"
+                        >
+                          Loading role assignments...
                         </td>
                       </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="px-4 py-6 text-center text-slate-500"
-                      >
-                        No active role assignments found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ) : groupedAssignments.length > 0 ? (
+                      groupedAssignments.map((group) => (
+                        <tr
+                          key={group.UserID}
+                          className="transition-colors duration-150 hover:bg-slate-50/75"
+                        >
+                          <td className="px-4 py-3 align-top font-mono text-xs font-semibold text-slate-900">
+                            {group.UserID}
+                          </td>
+                          <td className="px-4 py-3 align-top text-xs font-medium text-slate-800">
+                            {group.Employee_Name ?? '-'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <RoleBadgeList roles={group.roles} />
+                          </td>
+                          <td className="px-4 py-3 align-top font-mono text-xs text-slate-600">
+                            {group.latestCrBy ?? '-'}
+                          </td>
+                          <td className="px-4 py-3 align-top font-mono text-xs tabular-nums text-slate-600">
+                            {group.latestCrDt ?? '-'}
+                          </td>
+                          <td className="px-4 py-3 text-right align-top">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditRoles(group)}
+                              className="h-8 cursor-pointer rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-[#113831] hover:text-[#113831]"
+                            >
+                              Edit Roles
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-4 py-8 text-center text-sm text-slate-500"
+                        >
+                          No active role assignments found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <EditUserRolesModal
+              group={editingGroup}
+              roleOptions={roleOptions}
+              selectedRoleIds={editingRoleIds}
+              modalError={editModalError}
+              isSaving={isUpdatingRoles}
+              onToggleRole={handleToggleEditingRole}
+              onCancel={() => {
+                if (!isUpdatingRoles) {
+                  setEditingGroup(null);
+                  setEditModalError('');
+                }
+              }}
+              onSave={() => void handleSaveEditedRoles()}
+            />
           </section>
-        </section>
         ) : (
-          <section className="w-full px-3 py-6 sm:px-5 lg:px-8">
-            <div className="rounded-lg border border-red-200 bg-red-50 px-5 py-4 text-sm font-semibold text-red-700">
+          <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm font-medium text-red-800"
+            >
               Admin access is required to open Role Master.
             </div>
           </section>
         )
       }
     </AppShell>
+  );
+}
+
+function EditUserRolesModal({
+  group,
+  roleOptions,
+  selectedRoleIds,
+  modalError,
+  isSaving,
+  onToggleRole,
+  onCancel,
+  onSave,
+}: {
+  group: GroupedRoleAssignment | null;
+  roleOptions: RoleOption[];
+  selectedRoleIds: number[];
+  modalError: string;
+  isSaving: boolean;
+  onToggleRole: (roleId: number) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
+
+  useEffect(() => {
+    if (!group) {
+      return;
+    }
+
+    cancelButtonRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSaving) {
+        onCancelRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [group, isSaving]);
+
+  if (!group) {
+    return null;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 backdrop-blur-[2px]"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !isSaving) {
+          onCancel();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-roles-dialog-title"
+        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+      >
+        <h2
+          id="edit-roles-dialog-title"
+          className="text-base font-semibold text-slate-900"
+        >
+          Update User Roles
+        </h2>
+        <p className="mt-1 text-xs text-slate-600">
+          Select active Role Master roles for{' '}
+          <span className="font-semibold text-slate-900">
+            {group.Employee_Name || group.UserID}
+          </span>{' '}
+          (<span className="font-mono">{group.UserID}</span>).
+        </p>
+
+        {modalError ? (
+          <div
+            role="alert"
+            className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+          >
+            {modalError}
+          </div>
+        ) : null}
+
+        <div className="mt-4 max-h-64 space-y-2 overflow-y-auto pr-1">
+          {roleOptions.map((roleOption) => {
+            const isChecked = selectedRoleIds.includes(roleOption.Role_ID);
+            return (
+              <label
+                key={roleOption.Role_ID}
+                className={`flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                  isChecked
+                    ? 'border-[#113831]/40 bg-[#113831]/5 text-slate-900'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="text-sm font-medium">
+                  {roleOption.Role_Desc}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  disabled={isSaving}
+                  onChange={() => onToggleRole(roleOption.Role_ID)}
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+              </label>
+            );
+          })}
+        </div>
+
+        {selectedRoleIds.length === 0 ? (
+          <p className="mt-3 text-xs font-medium text-amber-700">
+            No roles selected. Saving will deactivate all roles for this user.
+          </p>
+        ) : null}
+
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button
+            ref={cancelButtonRef}
+            type="button"
+            disabled={isSaving}
+            onClick={onCancel}
+            className="h-11 cursor-pointer rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={isSaving}
+            aria-busy={isSaving}
+            onClick={onSave}
+            className="h-11 cursor-pointer rounded-lg bg-[#113831] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0c2924] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-9"
+          >
+            {isSaving ? 'Updating...' : 'Save Changes'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

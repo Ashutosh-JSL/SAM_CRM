@@ -1,258 +1,561 @@
 'use client';
 
-import { useState } from 'react';
-import { motion } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import jsLogo from '@/public/Jslogo.png';
+import FieldError from '../components/FieldError';
+import {
+  FieldErrors,
+  hasFieldErrors,
+  validateLoginIdentifier,
+} from '../lib/formValidation';
+
+type LoginField = 'username' | 'password';
+
+function validateLoginField(
+  field: LoginField,
+  value: string,
+): string | undefined {
+  if (field === 'username') {
+    return validateLoginIdentifier(value);
+  }
+  if (!value.trim()) {
+    return 'Password is required.';
+  }
+  if (value.length > 200) {
+    return 'Password must be 200 characters or fewer.';
+  }
+  return undefined;
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<LoginField>>({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formVisible, setFormVisible] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+  const redirectTimerRef = useRef<number | null>(null);
 
-  // Trigger form animation on mount
-  if (typeof window !== 'undefined' && !formVisible) {
-    setTimeout(() => setFormVisible(true), 100);
-  }
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
+
+  const updateFieldError = (field: LoginField, value: string) => {
+    const nextMessage = validateLoginField(field, value);
+    setFieldErrors((current) => ({ ...current, [field]: nextMessage }));
+    return nextMessage;
+  };
+
+  const handlePasswordKeyState = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (typeof event.getModifierState === 'function') {
+      setCapsLockOn(event.getModifierState('CapsLock'));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isSignedIn) {
+      return;
+    }
+
     setError('');
     setMessage('');
+
+    const nextErrors: FieldErrors<LoginField> = {
+      username: validateLoginField('username', username),
+      password: validateLoginField('password', password),
+    };
+    setFieldErrors(nextErrors);
+
+    if (hasFieldErrors(nextErrors)) {
+      const firstInvalid: LoginField = nextErrors.username
+        ? 'username'
+        : 'password';
+      document.getElementById(firstInvalid)?.focus();
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       const response = await signIn('credentials', {
-        username,
+        username: username.trim(),
         password,
         redirect: false,
       });
 
       if (response?.error) {
         setError(response.error);
+        setIsSubmitting(false);
         return;
       }
 
       setMessage('Signed in successfully.');
-      setPassword('');
-      router.replace('/');
-      router.refresh();
+      setIsSignedIn(true);
+      redirectTimerRef.current = window.setTimeout(() => {
+        router.replace('/weight-entries');
+        router.refresh();
+      }, 1050);
     } catch {
       setError('Could not reach the login service. Please try again.');
-    } finally {
       setIsSubmitting(false);
     }
   };
 
+  const isNumericIdentifier =
+    username.trim().length > 0 && !username.includes('@');
+
   return (
-    <main className="fixed inset-0 flex h-screen w-full overflow-hidden bg-white text-slate-950">
-      {/* Background Image - Full Coverage, No Fading */}
-      <div
-        className="absolute inset-0 z-0"
-        style={{
-          backgroundImage: `url('/Coil%20Weight.png')`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          backgroundRepeat: 'no-repeat',
-        }}
-      />
-
-      {/* Abstract Blur Shapes for Branding Visibility */}
-      <div className="absolute inset-0 z-0 overflow-hidden">
-        {/* Large blurred circle - teal/green tone matching brand */}
-        <div
-          className="absolute -left-20 top-1/4 h-96 w-96 rounded-full blur-[80px] opacity-40"
-          style={{
-            background: 'radial-gradient(circle, rgba(27,132,132,0.4) 0%, rgba(18,60,53,0.2) 50%, transparent 100%)',
-          }}
-        />
-        {/* Second blurred circle - golden accent */}
-        <div
-          className="absolute bottom-0 right-0 h-[500px] w-[500px] rounded-full blur-[90px] opacity-30"
-          style={{
-            background: 'radial-gradient(circle, rgba(244,185,66,0.3) 0%, rgba(244,213,141,0.15) 40%, transparent 70%)',
-          }}
-        />
-        {/* Third blurred shape - subtle teal ripple */}
-        <div
-          className="absolute left-1/3 top-1/3 h-64 w-64 rounded-full blur-[70px] opacity-25"
-          style={{
-            background: 'radial-gradient(circle, rgba(27,132,132,0.35) 0%, transparent 60%)',
-          }}
-        />
-      </div>
-
-      {/* Top Left Branding Section with Gradient Background and Framer Motion */}
-      <motion.div
-        initial={{ x: '-100%', opacity: 0 }}
-        animate={{ x: '0%', opacity: 1 }}
-        transition={{ type: 'tween', duration: 0.8, ease: 'easeOut' }}
-        className="absolute left-0 top-4 z-20 flex w-full items-start overflow-hidden p-6 md:left-8 md:p-8"
-      >
-        {/* Gradient Background with Framer Motion */}
-        <motion.div
-          initial={{ scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: 'tween', duration: 1, delay: 0.2, ease: 'easeOut' }}
-          className="relative flex items-center gap-4 rounded-xl bg-slate-900/80 px-4 py-3 shadow-lg ring-1 ring-white/10 backdrop-blur-md"
-        >
-          {/* Animated Gradient Glow Effect */}
-          <motion.div
-            animate={{
-              background: [
-                'radial-gradient(circle at 0% 0%, rgba(27,132,132,0.6) 0%, transparent 50%)',
-                'radial-gradient(circle at 10% 10%, rgba(244,185,66,0.4) 0%, transparent 40%)',
-                'radial-gradient(circle at 0% 0%, rgba(27,132,132,0.6) 0%, transparent 50%)',
-              ],
-            }}
-            transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute -left-4 -top-4 h-32 w-32 rounded-full blur-2xl"
+    <MotionConfig reducedMotion="user">
+      <main className="grid min-h-screen w-full overflow-x-hidden bg-[#f6f7f6] text-slate-900 lg:grid-cols-[minmax(0,1.25fr)_480px] xl:grid-cols-[minmax(0,1.35fr)_520px]">
+        <section className="relative hidden overflow-hidden bg-slate-950 lg:flex lg:flex-col lg:justify-between lg:p-11">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{ backgroundImage: `url('/Coil%20Weight.png')` }}
+            aria-hidden="true"
+          />
+          <div
+            className="absolute inset-0 bg-gradient-to-br from-slate-950/85 via-slate-950/50 to-[#113831]/85"
+            aria-hidden="true"
           />
 
-          {/* Logo */}
           <motion.div
-            initial={{ rotate: -10, opacity: 0 }}
-            animate={{ rotate: 0, opacity: 1 }}
-            transition={{ type: 'tween', duration: 0.6, delay: 0.4 }}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: 'easeOut' }}
+            className="relative z-10 inline-flex w-fit items-center gap-4 rounded-xl border border-white/20 bg-white/95 px-4 py-2.5 shadow-sm backdrop-blur-xs"
           >
-            <img
-              src="/Jslogo.png"
+            <Image
+              src={jsLogo}
               alt="Jindal Stainless Limited Logo"
-              className="h-12 w-auto object-contain md:h-14"
+              loading="eager"
+              unoptimized
+              className="h-7 w-auto object-contain"
             />
-          </motion.div>
-
-          {/* Brand Text */}
-          <motion.div
-            initial={{ x: -20, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            transition={{ type: 'tween', duration: 0.6, delay: 0.5 }}
-            className="text-white"
-          >
-            <h1 className="text-xl font-bold tracking-tight md:text-2xl text-white">
+            <span className="h-5 w-px bg-slate-200" aria-hidden="true" />
+            <span className="text-xs font-semibold tracking-tight text-slate-800">
               Jindal Stainless Limited
+            </span>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.08, ease: 'easeOut' }}
+            className="relative z-10 max-w-md border-l-2 border-amber-400/90 pl-5"
+          >
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-300">
+              SAM Workspace
+            </p>
+            <h1 className="mt-2.5 text-3xl font-semibold leading-tight tracking-tight text-white">
+              Shift Accountability Management
             </h1>
-            <p className="mt-1 text-xs text-[#f4b942]/90 md:text-sm">
-              A $3B Enterprise with a Global Presence
+            <p className="mt-2.5 text-sm leading-6 text-slate-200/90">
+              Standardized coil weight verification, variance tracking, and
+              reporting approvals across production shifts.
             </p>
           </motion.div>
-        </motion.div>
+        </section>
 
-        {/* Decorative Gradient Elements */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: [0, 0.4, 0] }}
-          transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -left-12 top-1/4 h-48 w-48 rounded-full bg-gradient-to-br from-[#1b8484]/40 to-transparent blur-2xl"
-        />
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: [0, 0.3, 0] }}
-          transition={{ duration: 4, repeat: Infinity, delay: 0.5, ease: 'easeInOut' }}
-          className="absolute -left-8 top-1/2 h-32 w-32 rounded-full bg-gradient-to-br from-[#f4b942]/30 to-transparent blur-xl"
-        />
-      </motion.div>
+        <section className="relative flex min-h-screen w-full flex-col justify-center bg-[#f6f7f6] px-5 py-8 sm:px-10 lg:border-l lg:border-slate-200/90 lg:bg-white lg:px-12">
+          {/* Subtle architectural top precision bar */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#113831] via-[#113831] to-[#c27803]"
+          />
 
-      {/* Login Form - Right Side */}
-      <section className="absolute inset-y-0 right-[-20%] z-30 flex w-[60%] items-center justify-start overflow-hidden p-8 md:p-12">
-        <div
-          className={`flex max-w-md flex-col overflow-hidden rounded-2xl border border-white/10 bg-transparent/80 shadow-[0_25px_80px_rgba(18,60,53,0)] backdrop-blur-sm transition-all duration-700 ease-out sm:p-10 ${
-            formVisible
-              ? 'translate-y-0 opacity-100 scale-100'
-              : 'translate-y-8 opacity-0 scale-95'
-          }`}
-        >
-          {/* Jindal Branding on Form */}
-          <div className="mb-6 text-center">
-            {/* <img
-              src="/Jslogo.png"
-              alt="Jindal Stainless Limited Logo"
-              className="mx-auto mb-4 h-20 w-auto object-contain"
-            /> */}
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white">
-              Secure Access
-            </p>
-            <h2 className="mt-2 text-xl font-bold text-slate-950">
-              Employee Login Portal
-            </h2>
-          </div>
-
-          {/* Form */}
-          <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
-            <div className="space-y-4">
-              <div>
-                <label
-                  htmlFor="username"
-                  className="mb-2 block text-sm font-semibold text-white"
-                >
-                  Employee Code / Email
-                </label>
-                <input
-                  id="username"
-                  name="username"
-                  type="text"
-                  required
-                  autoComplete="username"
-                  className={`block w-full rounded-lg border ${error ? 'border-red-300 focus:border-red-500 focus:ring-red-200' : 'border-slate-200 focus:border-[#1b8484] focus:ring-[#1b8484]/15'} bg-white/50 px-4 py-3.5 text-slate-950 outline-none transition-all duration-300 hover:bg-white focus:bg-white sm:text-sm`}
-                  placeholder="Enter employee code or email"
-                  value={username}
-                  onChange={(event) =>
-                    setUsername(event.target.value.trimStart())
-                  }
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="password"
-                  className="mb-2 block text-sm font-semibold text-white"
-                >
-                  Password
-                </label>
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  className={`block w-full rounded-lg border ${error ? 'border-red-300 focus:border-red-500 focus:ring-red-200' : 'border-slate-200 focus:border-[#1b8484] focus:ring-[#1b8484]/15'} bg-white/50 px-4 py-3.5 text-slate-950 outline-none transition-all duration-300 hover:bg-white focus:bg-white sm:text-sm`}
-                  placeholder="Enter password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+            className="mx-auto w-full max-w-[400px] rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-8 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
+          >
+            {/* Mobile Brand Header */}
+            <div className="mb-7 flex items-center gap-3 border-b border-slate-200/80 pb-4 lg:hidden">
+              <Image
+                src={jsLogo}
+                alt="Jindal Stainless Limited Logo"
+                loading="eager"
+                unoptimized
+                className="h-7 w-auto shrink-0 object-contain"
+              />
+              <span
+                className="h-5 w-px shrink-0 bg-slate-200"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#113831]">
+                  SAM Workspace
+                </p>
+                <p className="truncate text-xs font-medium text-slate-600">
+                  Shift Accountability
+                </p>
               </div>
             </div>
 
-            {/* Error and Success Messages */}
-            {error && (
-              <div className="animate-shake rounded-lg border border-red-200 bg-red-50/80 px-4 py-3 text-sm font-medium text-red-700 backdrop-blur">
-                {error}
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              <span
+                className="h-2 w-2 rounded-full bg-[#c27803]"
+                aria-hidden="true"
+              />
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#113831]">
+                Employee Portal
+              </p>
+            </div>
 
-            {message && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm font-medium text-emerald-700 backdrop-blur">
-                {message}
-              </div>
-            )}
+            <AnimatePresence mode="wait">
+              {isSignedIn ? (
+                <motion.div
+                  key="signed-in"
+                  role="status"
+                  aria-live="polite"
+                  initial={{ opacity: 0, scale: 0.97, y: 6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] as const }}
+                  className="mt-7 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-6 text-center"
+                >
+                  <div className="relative mx-auto flex h-14 w-14 items-center justify-center">
+                    <motion.span
+                      aria-hidden="true"
+                      initial={{ scale: 0.75, opacity: 0.45 }}
+                      animate={{ scale: 1.55, opacity: 0 }}
+                      transition={{ duration: 0.75, ease: 'easeOut' }}
+                      className="absolute inset-0 rounded-full bg-[#113831]/20"
+                    />
+                    <motion.div
+                      initial={{ scale: 0.6, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] as const }}
+                      className="relative flex h-14 w-14 items-center justify-center rounded-full bg-[#113831] text-white shadow-sm shadow-[#113831]/25"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        className="h-7 w-7"
+                        aria-hidden="true"
+                      >
+                        <motion.path
+                          d="M5 13l4.2 4.2L19 7.5"
+                          stroke="currentColor"
+                          strokeWidth={2.4}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          initial={{ pathLength: 0, opacity: 0 }}
+                          animate={{ pathLength: 1, opacity: 1 }}
+                          transition={{
+                            duration: 0.36,
+                            delay: 0.14,
+                            ease: [0.22, 1, 0.36, 1] as const,
+                          }}
+                        />
+                      </svg>
+                    </motion.div>
+                  </div>
 
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className={`group relative flex h-12 w-full items-center justify-center overflow-hidden rounded-lg bg-gradient-to-r from-[#123c35] to-[#0f2b27] px-6 font-semibold text-white shadow-lg shadow-[#123c35]/30 transition-all duration-300 hover:shadow-xl hover:shadow-[#123c35]/40 hover:-translate-y-0.5 active:scale-98 disabled:cursor-not-allowed disabled:opacity-70 disabled:hover:-translate-y-0 ${
-                isSubmitting ? 'pointer-events-none' : ''
-              }`}
-            >
-              <div className="absolute inset-0 bg-gradient-to-r from-[#f4b942] to-[#f4d58d] opacity-0 transition-opacity duration-300 group-hover:opacity-10" />
-              <span className="relative flex items-center gap-2">
+                  <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-700">
+                    Authenticated
+                  </p>
+                  <h2 className="mt-1.5 text-xl font-semibold tracking-[-0.02em] text-slate-950">
+                    {message || 'Signed in successfully.'}
+                  </h2>
+                  <p className="mt-1.5 text-sm text-slate-500">
+                    Entering Weight Entries
+                    {username.trim() ? (
+                      <>
+                        {' '}
+                        as{' '}
+                        <span className="font-medium text-slate-800">
+                          {username.trim()}
+                        </span>
+                      </>
+                    ) : null}
+                    ...
+                  </p>
+
+                  <div
+                    aria-hidden="true"
+                    className="mt-6 h-1 w-full overflow-hidden rounded-full bg-slate-200/80"
+                  >
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{
+                        duration: 0.78,
+                        delay: 0.05,
+                        ease: [0.22, 1, 0.36, 1] as const,
+                      }}
+                      className="h-full w-full origin-left rounded-full bg-[#113831]"
+                    />
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="login-form"
+                  initial={false}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18, ease: 'easeOut' }}
+                >
+                  <h2 className="mt-2.5 text-2xl font-semibold tracking-[-0.025em] text-slate-950">
+                    Sign in to workspace
+                  </h2>
+                  <p className="mt-1.5 text-sm text-slate-500">
+                    Enter your employee code or corporate email.
+                  </p>
+
+                  <form className="mt-7 space-y-5" noValidate onSubmit={handleSubmit}>
+              <div className="space-y-4">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="username"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Employee Code or Email *
+                    </label>
+                    {username ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUsername('');
+                          if (error) setError('');
+                          if (fieldErrors.username) {
+                            setFieldErrors((current) => ({
+                              ...current,
+                              username: undefined,
+                            }));
+                          }
+                          document.getElementById('username')?.focus();
+                        }}
+                        className="cursor-pointer font-mono text-[11px] text-slate-400 transition-colors hover:text-slate-700"
+                      >
+                        Clear
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="group relative">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-slate-400 transition-colors group-focus-within:text-[#113831]"
+                    >
+                      <svg
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={1.75}
+                          d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"
+                        />
+                      </svg>
+                    </span>
+                    <input
+                      id="username"
+                      name="username"
+                      type="text"
+                      required
+                      maxLength={100}
+                      autoComplete="username"
+                      aria-invalid={Boolean(fieldErrors.username || error)}
+                      aria-describedby={
+                        fieldErrors.username ? 'login-username-error' : undefined
+                      }
+                      className={`block h-11 w-full rounded-xl border bg-slate-50/75 pl-10 pr-3.5 text-base text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] outline-none transition-all duration-150 placeholder:font-sans placeholder:text-slate-400 focus:bg-white sm:text-sm ${
+                        isNumericIdentifier ? 'font-mono tracking-wide' : ''
+                      } ${
+                        fieldErrors.username || error
+                          ? 'border-red-300 focus:border-red-500 focus:ring-4 focus:ring-red-100'
+                          : 'border-slate-200/90 focus:border-[#113831] focus:ring-4 focus:ring-[#113831]/10'
+                      }`}
+                      placeholder="e.g. 90012026"
+                      value={username}
+                      onChange={(event) => {
+                        const nextValue = event.target.value.trimStart();
+                        setUsername(nextValue);
+                        if (error) setError('');
+                        if (fieldErrors.username) {
+                          updateFieldError('username', nextValue);
+                        }
+                      }}
+                      onBlur={() => updateFieldError('username', username)}
+                    />
+                  </div>
+                  <FieldError
+                    id="login-username-error"
+                    message={fieldErrors.username}
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="password"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Password *
+                    </label>
+                    {capsLockOn ? (
+                      <span
+                        role="status"
+                        className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#c27803]"
+                      >
+                        Caps Lock On
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="group relative">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-slate-400 transition-colors group-focus-within:text-[#113831]"
+                    >
+                      <svg
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={1.75}
+                          d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
+                        />
+                      </svg>
+                    </span>
+                    <input
+                      id="password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      maxLength={200}
+                      autoComplete="current-password"
+                      aria-invalid={Boolean(fieldErrors.password || error)}
+                      aria-describedby={
+                        fieldErrors.password
+                          ? 'login-password-error'
+                          : undefined
+                      }
+                      className={`block h-11 w-full rounded-xl border bg-slate-50/75 pl-10 pr-12 text-base text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] outline-none transition-all duration-150 placeholder:text-slate-400 focus:bg-white sm:text-sm ${
+                        fieldErrors.password || error
+                          ? 'border-red-300 focus:border-red-500 focus:ring-4 focus:ring-red-100'
+                          : 'border-slate-200/90 focus:border-[#113831] focus:ring-4 focus:ring-[#113831]/10'
+                      }`}
+                      placeholder="Enter password"
+                      value={password}
+                      onKeyDown={handlePasswordKeyState}
+                      onKeyUp={handlePasswordKeyState}
+                      onChange={(event) => {
+                        const nextValue = event.target.value;
+                        setPassword(nextValue);
+                        if (error) setError('');
+                        if (fieldErrors.password) {
+                          updateFieldError('password', nextValue);
+                        }
+                      }}
+                      onBlur={() => {
+                        setCapsLockOn(false);
+                        updateFieldError('password', password);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((current) => !current)}
+                      aria-label={
+                        showPassword ? 'Hide password' : 'Show password'
+                      }
+                      aria-pressed={showPassword}
+                      className="absolute inset-y-0 right-0 flex w-11 cursor-pointer items-center justify-center rounded-r-xl text-slate-400 transition-colors hover:text-slate-700"
+                    >
+                      {showPassword ? (
+                        <svg
+                          className="h-4 w-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={1.8}
+                            d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"
+                          />
+                        </svg>
+                      ) : (
+                        <svg
+                          className="h-4 w-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={1.8}
+                            d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"
+                          />
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={1.8}
+                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                          />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+                  <FieldError
+                    id="login-password-error"
+                    message={fieldErrors.password}
+                  />
+                </div>
+              </div>
+
+              {error ? (
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="animate-shake flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                >
+                  <span
+                    className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-red-600"
+                    aria-hidden="true"
+                  />
+                  <span>{error}</span>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={isSubmitting || isSignedIn}
+                aria-busy={isSubmitting && !isSignedIn}
+                className="group flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#113831] px-4 text-sm font-semibold text-white shadow-sm shadow-[#113831]/20 transition-all duration-150 hover:bg-[#0c2924] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none"
+              >
                 {isSubmitting ? (
                   <>
-                    <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24">
+                    <svg
+                      className="h-4 w-4 animate-spin"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
                       <circle
                         className="opacity-25"
                         cx="12"
@@ -271,19 +574,39 @@ export default function LoginPage() {
                     Signing in...
                   </>
                 ) : (
-                  'Sign in'
+                  <>
+                    <span>Sign in</span>
+                    <svg
+                      className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
+                      />
+                    </svg>
+                  </>
                 )}
-              </span>
-            </button>
-          </form>
+              </button>
+            </form>
 
-          {/* Footer */}
-          <div className="mt-6 border-t border-slate-100 pt-5 text-center text-xs leading-5 text-slate-400">
-            Contact your administrator if your account is inactive or your
-            password needs to be reset.
-          </div>
-        </div>
-      </section>
-    </main>
+                  <div className="mt-8 border-t border-slate-200/80 pt-5">
+                    <p className="text-xs leading-5 text-slate-500">
+                      Contact your system administrator if your account is inactive or
+                      your password requires a reset.
+                    </p>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        </section>
+      </main>
+    </MotionConfig>
   );
 }

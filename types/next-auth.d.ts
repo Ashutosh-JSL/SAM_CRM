@@ -10,8 +10,10 @@ declare module 'next-auth' {
       department: string;
       reportingEmployeeCode: string;
       reportingName: string;
+      isReportingOfficer?: boolean;
       role: string;
       roles: string[];
+      roleIds: number[];
     } & DefaultSession['user'];
   }
 
@@ -21,8 +23,10 @@ declare module 'next-auth' {
     department: string;
     reportingEmployeeCode: string;
     reportingName: string;
+    isReportingOfficer?: boolean;
     role: string;
     roles: string[];
+    roleIds: number[];
   }
 }
 
@@ -33,7 +37,9 @@ declare module 'next-auth/jwt' {
     department?: string;
     reportingEmployeeCode?: string;
     reportingName?: string;
+    isReportingOfficer?: boolean;
     role?: string;
     roles?: string[];
+    roleIds?: number[];
   }
 }

@@ -1,0 +1,11 @@
+node_modules
+npm-debug.log*
+.next
+out
+dist
+build
+.git
+.gitignore
+.idea
+*.md
+uploads/

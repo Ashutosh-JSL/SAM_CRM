@@ -2,13 +2,16 @@ import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import * as sql from 'mssql';
 import { comparePassword } from '@/lib/aesEncryption';
+import { getAuthConfig } from '@/lib/config';
 import { getConnection } from '@/lib/dbConnect';
+import { getDarwinFullNameExpression } from '@/lib/server/sqlFragments';
 
 type LoginRow = {
   Employee_Code: string | number;
   Employee_Name: string | null;
   Emp_Pwd: string | null;
   E_MAIL: string | null;
+  Role_ID: number | null;
   Role_Desc: string | null;
   Department_Name: string | null;
   Reporting_Employee_Code: string | null;
@@ -24,14 +27,17 @@ type AuthUser = {
   department: string;
   reportingEmployeeCode: string;
   reportingName: string;
+  isReportingOfficer: boolean;
   role: string;
   roles: string[];
+  roleIds: number[];
 };
 
 type DarwainProfile = {
   Department_Name: string | null;
   Reporting_Employee_Code: string | null;
   Reporting_Name: string | null;
+  Is_Reporting_Officer: number | boolean | null;
 };
 
 function normalizeText(value: string | null | undefined) {
@@ -48,14 +54,17 @@ async function getDarwainProfile(employeeCode: string) {
       SELECT TOP (1)
         d.Department_Name,
         ReportingTeam.ReportingOfficer AS Reporting_Employee_Code,
-        COALESCE(
-          NULLIF(LTRIM(RTRIM(ReportingDarwin.Full_Name)), N''),
-          NULLIF(LTRIM(RTRIM(CONCAT(
-            COALESCE(ReportingDarwin.First_Name + ' ', ''),
-            COALESCE(ReportingDarwin.Middle_Name + ' ', ''),
-            COALESCE(ReportingDarwin.Last_Name, '')
-          ))), N'')
-        ) AS Reporting_Name
+        ${getDarwinFullNameExpression('ReportingDarwin')} AS Reporting_Name,
+        CASE
+          WHEN EXISTS (
+            SELECT 1
+            FROM dbo.Reporting_Team_Master AS TeamMember
+            WHERE TeamMember.ReportingOfficer COLLATE DATABASE_DEFAULT =
+              @EmployeeCode COLLATE DATABASE_DEFAULT
+              AND ISNULL(TeamMember.IsActive, 1) = 1
+          ) THEN 1
+          ELSE 0
+        END AS Is_Reporting_Officer
       FROM [Employee_DB].[dbo].[Darwain_Employee_Master] AS d
       LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
         ON ReportingTeam.EmployeeCode COLLATE DATABASE_DEFAULT =
@@ -68,6 +77,46 @@ async function getDarwainProfile(employeeCode: string) {
     `);
 
   return result.recordset[0] as DarwainProfile | undefined;
+}
+
+async function getUserRoleAccess(employeeCode: string) {
+  const pool = await getConnection();
+  const result = await pool
+    .request()
+    .input('EmployeeCode', sql.NVarChar(20), employeeCode)
+    .query(`
+      SELECT
+        r.Role_ID,
+        r.Role_Desc
+      FROM dbo.Role_Auth er
+      INNER JOIN dbo.Role_Master r
+        ON r.Role_ID = er.Role_ID
+        AND ISNULL(r.IsActive, 1) = 1
+      WHERE er.UserID COLLATE DATABASE_DEFAULT = @EmployeeCode COLLATE DATABASE_DEFAULT
+        AND ISNULL(er.IsActive, 1) = 1
+    `);
+
+  const rows = result.recordset as Array<{
+    Role_ID: number | null;
+    Role_Desc: string | null;
+  }>;
+
+  return {
+    roles: Array.from(
+      new Set(
+        rows
+          .map((row) => normalizeText(row.Role_Desc))
+          .filter((role): role is string => Boolean(role)),
+      ),
+    ),
+    roleIds: Array.from(
+      new Set(
+        rows
+          .map((row) => row.Role_ID)
+          .filter((roleId): roleId is number => Number.isInteger(roleId)),
+      ),
+    ),
+  };
 }
 
 export const authOptions: NextAuthOptions = {
@@ -95,17 +144,11 @@ export const authOptions: NextAuthOptions = {
                 e.Employee_Name,
                 e.Emp_Pwd,
                 e.E_MAIL,
+                r.Role_ID,
                 r.Role_Desc,
                 d.Department_Name,
                 ReportingTeam.ReportingOfficer AS Reporting_Employee_Code,
-                COALESCE(
-                  NULLIF(LTRIM(RTRIM(ReportingDarwin.Full_Name)), N''),
-                  NULLIF(LTRIM(RTRIM(CONCAT(
-                    COALESCE(ReportingDarwin.First_Name + ' ', ''),
-                    COALESCE(ReportingDarwin.Middle_Name + ' ', ''),
-                    COALESCE(ReportingDarwin.Last_Name, '')
-                  ))), N'')
-                ) AS Reporting_Name
+                ${getDarwinFullNameExpression('ReportingDarwin')} AS Reporting_Name
               FROM [Employee_DB].[dbo].[Employee_Master] e
               LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] d
                 ON d.Employee_Id COLLATE DATABASE_DEFAULT = CAST(e.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT
@@ -152,6 +195,13 @@ export const authOptions: NextAuthOptions = {
                 .filter((role): role is string => Boolean(role)),
             ),
           );
+          const roleIds = Array.from(
+            new Set(
+              rows
+                .map((row) => row.Role_ID)
+                .filter((roleId): roleId is number => Number.isInteger(roleId)),
+            ),
+          );
 
           if (roles.length === 0) {
             throw new Error('No role assigned to this user');
@@ -163,6 +213,7 @@ export const authOptions: NextAuthOptions = {
               ? 'Incharge'
               : roles[0];
 
+          const reportingProfile = await getDarwainProfile(employeeCode);
           const authUser: AuthUser = {
             id: employeeCode,
             employeeCode,
@@ -173,8 +224,10 @@ export const authOptions: NextAuthOptions = {
             reportingEmployeeCode:
               normalizeText(user.Reporting_Employee_Code) ?? '',
             reportingName: normalizeText(user.Reporting_Name) ?? '',
+            isReportingOfficer: Boolean(reportingProfile?.Is_Reporting_Officer),
             role: defaultRole,
             roles,
+            roleIds,
           };
 
           return authUser;
@@ -192,12 +245,14 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.role = user.role;
         token.roles = user.roles;
+        token.roleIds = user.roleIds;
         token.name = user.name;
         token.username = user.username;
         token.employeeCode = user.employeeCode;
         token.department = user.department;
         token.reportingEmployeeCode = user.reportingEmployeeCode;
         token.reportingName = user.reportingName;
+        token.isReportingOfficer = Boolean(user.isReportingOfficer);
       }
 
       if (trigger === 'update' && session?.role) {
@@ -218,7 +273,10 @@ export const authOptions: NextAuthOptions = {
         const employeeCode = String(token.employeeCode ?? token.sub ?? '');
 
         if (employeeCode) {
-          const profile = await getDarwainProfile(employeeCode);
+          const [profile, roleAccess] = await Promise.all([
+            getDarwainProfile(employeeCode),
+            getUserRoleAccess(employeeCode),
+          ]);
           const department = normalizeText(String(token.department ?? ''));
 
           token.department =
@@ -227,6 +285,11 @@ export const authOptions: NextAuthOptions = {
             normalizeText(profile?.Reporting_Employee_Code) ?? '';
           token.reportingName =
             normalizeText(profile?.Reporting_Name) ?? '';
+          token.isReportingOfficer = Boolean(profile?.Is_Reporting_Officer);
+          if (roleAccess.roles.length > 0) {
+            token.roles = roleAccess.roles;
+          }
+          token.roleIds = roleAccess.roleIds;
         }
 
         session.user.id =
@@ -235,6 +298,9 @@ export const authOptions: NextAuthOptions = {
             : String(token.employeeCode ?? '');
         session.user.role = String(token.role ?? '');
         session.user.roles = Array.isArray(token.roles) ? token.roles : [];
+        session.user.roleIds = Array.isArray(token.roleIds)
+          ? token.roleIds
+          : [];
         session.user.name = String(token.name ?? token.username ?? '');
         session.user.username = String(token.username ?? '');
         session.user.employeeCode = String(token.employeeCode ?? '');
@@ -243,6 +309,7 @@ export const authOptions: NextAuthOptions = {
           token.reportingEmployeeCode ?? '',
         );
         session.user.reportingName = String(token.reportingName ?? '');
+        session.user.isReportingOfficer = Boolean(token.isReportingOfficer);
       }
 
       return session;
@@ -256,5 +323,5 @@ export const authOptions: NextAuthOptions = {
     maxAge: 8 * 60 * 60,
     updateAge: 60 * 60,
   },
-  secret: process.env.NEXTAUTH_SECRET,
+  secret: getAuthConfig().secret,
 };

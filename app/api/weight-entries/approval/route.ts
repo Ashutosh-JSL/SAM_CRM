@@ -1,211 +1,119 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import * as sql from 'mssql';
-import { authOptions } from '@/app/api/auth/[...nextauth]/options';
-import { getConnection } from '@/lib/dbConnect';
+import { requireSession } from '@/lib/server/auth';
+import { ApiError, handleRouteError } from '@/lib/server/errors';
+import {
+  updateReportingApproval,
+  type ApprovalStatus,
+} from '@/lib/server/services/weightEntryService';
+import {
+  optionalTrimmedString,
+  parseJsonBody,
+  requirePositiveIntList,
+} from '@/lib/server/validation';
 
-type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+function parseEmployeeCodes(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    return [];
+  }
 
-type ApprovalRequest = {
-  entryIds?: unknown;
-  approvalFor?: unknown;
-  sendToRole?: unknown;
-  reportingEmployeeCodes?: unknown;
-  reportingEmployeeName?: unknown;
-  approvalStatus?: unknown;
-};
+  const normalized = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
 
-function isEntryIdList(value: unknown): value is number[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every(
-      (entryId) => Number.isInteger(entryId) && Number(entryId) > 0,
-    )
-  );
+  return normalized.length === value.length
+    ? Array.from(new Set(normalized))
+    : [];
 }
 
-function isEmployeeCodeList(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every(
-      (employeeCode) =>
-        typeof employeeCode === 'string' && Boolean(employeeCode.trim()),
-    )
-  );
-}
+function parseApprovalStatus(value: unknown): ApprovalStatus {
+  const status =
+    typeof value === 'string' && value.trim() ? value.trim() : 'Pending';
 
-function isReportingApprovalStatus(value: string): value is ApprovalStatus {
-  return ['Pending', 'Approved', 'Rejected'].includes(value);
+  if (status !== 'Pending' && status !== 'Approved' && status !== 'Rejected') {
+    throw new ApiError(
+      400,
+      'Approval status must be Pending, Approved, or Rejected.',
+    );
+  }
+
+  return status;
 }
 
 export async function POST(request: Request) {
-  let body: ApprovalRequest;
-
   try {
-    body = (await request.json()) as ApprovalRequest;
-  } catch {
-    return NextResponse.json(
-      {
-        success: false,
-        message: 'Invalid approval request.',
-      },
-      { status: 400 },
-    );
-  }
-
-  const session = await getServerSession(authOptions);
-  const sessionEmployeeCode = session?.user.employeeCode || session?.user.id;
-
-  if (!sessionEmployeeCode) {
-    return NextResponse.json(
-      { success: false, message: 'Please sign in again.' },
-      { status: 401 },
-    );
-  }
-
-  if (!isEntryIdList(body.entryIds)) {
-    return NextResponse.json(
-      {
-        success: false,
-        message: 'Select at least one valid entry for approval.',
-      },
-      { status: 400 },
-    );
-  }
-
-  const approvalFor =
-    typeof body.approvalFor === 'string' && body.approvalFor.trim()
-      ? body.approvalFor.trim()
-      : 'reporting';
-  const sendToRole =
-    typeof body.sendToRole === 'string' && body.sendToRole.trim()
-      ? body.sendToRole.trim()
-      : 'Reporting';
-  const reportingEmployeeCodes = isEmployeeCodeList(body.reportingEmployeeCodes)
-    ? Array.from(
-        new Set(
-          body.reportingEmployeeCodes.map((employeeCode) =>
-            employeeCode.trim(),
-          ),
-        ),
-      )
-    : [];
-  const reportingEmployeeName =
-    typeof body.reportingEmployeeName === 'string' &&
-    body.reportingEmployeeName.trim()
-      ? body.reportingEmployeeName.trim()
-      : '';
-  const requestedApprovalStatus =
-    typeof body.approvalStatus === 'string' && body.approvalStatus.trim()
-      ? body.approvalStatus.trim()
-      : 'Pending';
-  const approvalStatus = isReportingApprovalStatus(requestedApprovalStatus)
-    ? requestedApprovalStatus
-    : null;
-
-  if (!approvalStatus) {
-    return NextResponse.json(
-      {
-        success: false,
-        message: 'Approval status must be Pending, Approved, or Rejected.',
-      },
-      { status: 400 },
-    );
-  }
-
-  if (approvalFor.toLowerCase() === 'reporting' && reportingEmployeeCodes.length === 0) {
-    return NextResponse.json(
-      {
-        success: false,
-        message: 'Reporting employee code is required for reporting approval.',
-      },
-      { status: 400 },
-    );
-  }
-
-  const reportingTarget =
-    reportingEmployeeCodes.length === 1
-      ? [reportingEmployeeName, reportingEmployeeCodes[0]]
-          .filter(Boolean)
-          .join(' - ')
-      : `${reportingEmployeeCodes.length} reporting officers`;
-
-  try {
-    const pool = await getConnection();
-    const entryIdList = body.entryIds.join(',');
-
-    if (approvalStatus === 'Pending') {
-      const submittedEntries = await pool.request().query(`
-        SELECT EntryID, ReportingApprovalStatus
-        FROM dbo.WeightEntries
-        WHERE EntryID IN (${entryIdList})
-          AND ISNULL(IsActive, 1) = 1
-          AND ReportingApprovalStatus IN ('Pending', 'Approved', 'Rejected')
-      `);
-
-      if (submittedEntries.recordset.length > 0) {
-        return NextResponse.json(
-          {
-            success: false,
-            message:
-              'Rows already pending, approved, or rejected cannot be sent for approval again.',
-          },
-          { status: 409 },
-        );
-      }
+    const auth = await requireSession();
+    if (!auth.ok) {
+      return auth.response;
     }
 
-    const result = await pool
-      .request()
-      .input('ReportingApprovalStatus', sql.VarChar(20), approvalStatus)
-      .input('UpBy', sql.VarChar(20), sessionEmployeeCode)
-      .query(`
-        UPDATE dbo.WeightEntries
-        SET
-          ReportingApprovalStatus = @ReportingApprovalStatus,
-          ReportingApprovalBy = @UpBy,
-          ReportingApprovalDt = GETDATE(),
-          UpBy = @UpBy,
-          UpDt = GETDATE()
-        WHERE EntryID IN (${entryIdList})
-          AND ISNULL(IsActive, 1) = 1
-      `);
+    const body = await parseJsonBody<{
+      entryIds?: unknown;
+      approvalFor?: unknown;
+      sendToRole?: unknown;
+      reportingEmployeeCodes?: unknown;
+      reportingEmployeeName?: unknown;
+      approvalStatus?: unknown;
+      remark?: unknown;
+    }>(request, 'Invalid approval request.');
 
-    if (result.rowsAffected[0] === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: 'No active weight entries were updated.',
-        },
-        { status: 404 },
+    const entryIds = requirePositiveIntList(
+      body.entryIds,
+      'Select at least one valid entry for approval.',
+    );
+    const approvalFor =
+      optionalTrimmedString(body.approvalFor, 'Approval target', 50) ??
+      'reporting';
+    const sendToRole =
+      optionalTrimmedString(body.sendToRole, 'Send to role', 50) ?? 'Reporting';
+    const reportingEmployeeCodes = parseEmployeeCodes(
+      body.reportingEmployeeCodes,
+    );
+    const reportingEmployeeName =
+      optionalTrimmedString(
+        body.reportingEmployeeName,
+        'Reporting employee name',
+        150,
+      ) ?? '';
+    const approvalStatus = parseApprovalStatus(body.approvalStatus);
+    const remark = optionalTrimmedString(body.remark, 'Approval remark', 500);
+
+    if (
+      approvalFor.toLowerCase() === 'reporting' &&
+      reportingEmployeeCodes.length === 0
+    ) {
+      throw new ApiError(
+        400,
+        'Reporting employee code is required for reporting approval.',
       );
     }
-  } catch (error) {
-    console.error('Weight Entry Approval Error:', error);
 
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          'Unable to save approval status. Please confirm the approval columns exist on WeightEntries.',
-      },
-      { status: 500 },
+    const result = await updateReportingApproval(auth.employeeCode, {
+      entryIds,
+      approvalFor,
+      sendToRole,
+      reportingEmployeeCodes,
+      reportingEmployeeName,
+      approvalStatus,
+      remark,
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: result.message,
+      entryIds,
+      approvalFor,
+      sendToRole,
+      reportingEmployeeCodes,
+      reportingEmployeeName,
+      approvalStatus,
+      remark,
+    });
+  } catch (error) {
+    return handleRouteError(
+      error,
+      'Weight Entry Approval Error',
+      'Unable to save approval status. Please confirm the approval columns exist on WeightEntries.',
     );
   }
-
-  return NextResponse.json({
-    success: true,
-    message:
-      body.entryIds.length === 1
-        ? `Entry ${body.entryIds[0]} ${approvalStatus.toLowerCase()} for ${approvalFor} approval to ${reportingTarget}.`
-        : `${body.entryIds.length} entries sent to ${reportingTarget || sendToRole} for ${approvalFor} approval.`,
-    entryIds: body.entryIds,
-    approvalFor,
-    sendToRole,
-    reportingEmployeeCodes,
-    reportingEmployeeName,
-    approvalStatus,
-  });
 }

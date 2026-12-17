@@ -1,469 +1,719 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import AppShell from '../components/AppShell';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import AlertBanner from '@/app/components/AlertBanner';
+import AppShell from '@/app/components/AppShell';
+import { HIGH_VARIANCE_THRESHOLD_KG } from '@/app/lib/weightEntries';
+import { hasRole } from '@/lib/roles';
+import CalibrationStrip from './_components/CalibrationStrip';
+import EmployeeRegistryPanel from './_components/EmployeeRegistryPanel';
+import {
+  ConfirmDeactivateMasterModal,
+  EditMasterModal,
+} from './_components/MasterDataModals';
+import SimpleRegistryPanel, {
+  type SimpleRegistryItem,
+} from './_components/SimpleRegistryPanel';
+import type {
+  DeactivateTarget,
+  EditTarget,
+  Employee,
+  MasterDataResponse,
+  MasterMutationResponse,
+  MasterRegistryKey,
+  PlantFunction,
+  Shift,
+  WorkCenter,
+} from './_components/types';
 
-type Shift = {
-  ShiftID: number;
-  ShiftName: string | null;
-};
-
-type WorkCenter = {
-  WorkCenterID: number;
-  WorkCenterName: string | null;
-};
-
-type Employee = {
-  EmployeeID: string;
-  EmployeeName: string | null;
-  Role: string | null;
-};
-
-type MasterDataResponse = {
-  success?: boolean;
-  message?: string;
-  shifts?: Shift[];
-  workCenters?: WorkCenter[];
-  employees?: Employee[];
-};
-
-type ApiResponse = {
-  success?: boolean;
-  message?: string;
+type RegistryTabMeta = {
+  key: MasterRegistryKey;
+  index: string;
+  label: string;
+  sourceLabel: string;
+  count: number;
 };
 
 export default function MasterDataPage() {
+  const [activeRegistry, setActiveRegistry] =
+    useState<MasterRegistryKey>('employee');
+  const [functions, setFunctions] = useState<PlantFunction[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [workCenters, setWorkCenters] = useState<WorkCenter[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [shiftName, setShiftName] = useState('');
-  const [workCenterName, setWorkCenterName] = useState('');
-  const [employeeId, setEmployeeId] = useState('');
-  const [employeeName, setEmployeeName] = useState('');
-  const [employeeRole, setEmployeeRole] = useState('');
-  const [isLoadingMasters, setIsLoadingMasters] = useState(false);
-  const [isSavingShift, setIsSavingShift] = useState(false);
-  const [isSavingWorkCenter, setIsSavingWorkCenter] = useState(false);
-  const [isSavingEmployee, setIsSavingEmployee] = useState(false);
+  const [isLoadingMasters, setIsLoadingMasters] = useState(true);
+
+  const [toleranceKg, setToleranceKg] = useState<number>(
+    HIGH_VARIANCE_THRESHOLD_KG,
+  );
+  const [toleranceInput, setToleranceInput] = useState<string>(
+    HIGH_VARIANCE_THRESHOLD_KG.toFixed(2),
+  );
+  const [toleranceUpdatedBy, setToleranceUpdatedBy] = useState<string | null>(
+    null,
+  );
+  const [toleranceUpdatedAt, setToleranceUpdatedAt] = useState<string | null>(
+    null,
+  );
+  const [toleranceError, setToleranceError] = useState<string | undefined>(
+    undefined,
+  );
+
+  const [isSavingTolerance, setIsSavingTolerance] = useState(false);
+  const [savingRegistry, setSavingRegistry] =
+    useState<MasterRegistryKey | null>(null);
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
+  const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
+  const [deactivateTarget, setDeactivateTarget] =
+    useState<DeactivateTarget | null>(null);
+  const [isSubmittingDeactivate, setIsSubmittingDeactivate] = useState(false);
+
   const [masterMessage, setMasterMessage] = useState('');
   const [masterError, setMasterError] = useState('');
 
-  const loadMasters = async () => {
-    setIsLoadingMasters(true);
-    setMasterError('');
-
+  const syncMasters = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch('/api/master-data');
+      const response = await fetch('/api/master-data', { signal });
       const data = (await response.json()) as MasterDataResponse;
 
       if (!response.ok) {
         throw new Error(data.message ?? 'Unable to load master data.');
       }
 
+      setFunctions(data.functions ?? []);
       setShifts(data.shifts ?? []);
       setWorkCenters(data.workCenters ?? []);
       setEmployees(data.employees ?? []);
+
+      const nextTolerance =
+        typeof data.toleranceKg === 'number' &&
+        Number.isFinite(data.toleranceKg) &&
+        data.toleranceKg > 0
+          ? data.toleranceKg
+          : HIGH_VARIANCE_THRESHOLD_KG;
+      setToleranceKg(nextTolerance);
+      setToleranceInput(nextTolerance.toFixed(2));
+      setToleranceUpdatedBy(data.toleranceUpdatedBy ?? null);
+      setToleranceUpdatedAt(data.toleranceUpdatedAt ?? null);
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+
       setMasterError(
         error instanceof Error ? error.message : 'Unable to load master data.',
       );
     } finally {
-      setIsLoadingMasters(false);
+      if (!signal?.aborted) {
+        setIsLoadingMasters(false);
+      }
+    }
+  }, []);
+
+  const loadMasters = useCallback(async () => {
+    setIsLoadingMasters(true);
+    setMasterError('');
+    await syncMasters();
+  }, [syncMasters]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void syncMasters(controller.signal);
+    return () => controller.abort();
+  }, [syncMasters]);
+
+  const registryTabs: RegistryTabMeta[] = useMemo(
+    () => [
+      {
+        key: 'employee',
+        index: '01',
+        label: 'Employees',
+        sourceLabel: 'Darwin Sync',
+        count: employees.length,
+      },
+      {
+        key: 'function',
+        index: '02',
+        label: 'Functions',
+        sourceLabel: 'Function Master',
+        count: functions.length,
+      },
+      {
+        key: 'shift',
+        index: '03',
+        label: 'Shifts',
+        sourceLabel: 'Shift Schedule',
+        count: shifts.length,
+      },
+      {
+        key: 'work-center',
+        index: '04',
+        label: 'Work Centers',
+        sourceLabel: 'Line & Mill',
+        count: workCenters.length,
+      },
+    ],
+    [employees.length, functions.length, shifts.length, workCenters.length],
+  );
+
+  const functionItems: SimpleRegistryItem[] = useMemo(
+    () =>
+      functions.map((fn) => ({
+        id: fn.FunctionID,
+        name: fn.FunctionName ?? `Function #${fn.FunctionID}`,
+        assignedCount: fn.AssignedCount ?? 0,
+        updatedBy: fn.UpdatedBy ?? null,
+        updatedAt: fn.UpdatedAt ?? null,
+      })),
+    [functions],
+  );
+
+  const shiftItems: SimpleRegistryItem[] = useMemo(
+    () =>
+      shifts.map((shift) => ({
+        id: shift.ShiftID,
+        name: shift.ShiftName ?? `Shift #${shift.ShiftID}`,
+      })),
+    [shifts],
+  );
+
+  const workCenterItems: SimpleRegistryItem[] = useMemo(
+    () =>
+      workCenters.map((wc) => ({
+        id: wc.WorkCenterID,
+        name: wc.WorkCenterName ?? `Work Center #${wc.WorkCenterID}`,
+      })),
+    [workCenters],
+  );
+
+  const validateToleranceInput = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return 'Tolerance limit is required.';
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 10000) {
+      return 'Tolerance must be greater than 0 and at most 10,000 kg.';
+    }
+    return undefined;
+  };
+
+  const handleSaveTolerance = async (isAdmin: boolean) => {
+    if (!isAdmin) {
+      return;
+    }
+
+    setMasterError('');
+    setMasterMessage('');
+    const nextError = validateToleranceInput(toleranceInput);
+    setToleranceError(nextError);
+
+    if (nextError) {
+      document.getElementById('master-tolerance-kg')?.focus();
+      return;
+    }
+
+    setIsSavingTolerance(true);
+    try {
+      const response = await fetch('/api/master-data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'tolerance',
+          toleranceKg: Number(toleranceInput.trim()),
+        }),
+      });
+      const data = (await response.json()) as MasterMutationResponse;
+
+      if (!response.ok) {
+        setMasterError(
+          data.message ?? 'Unable to update weight tolerance limit.',
+        );
+        return;
+      }
+
+      await loadMasters();
+      setToleranceError(undefined);
+      setMasterMessage(
+        data.message ?? 'Weight tolerance limit updated successfully.',
+      );
+    } catch {
+      setMasterError('Could not reach the master data service.');
+    } finally {
+      setIsSavingTolerance(false);
     }
   };
 
-  useEffect(() => {
-    let ignore = false;
+  const handleCreateSimpleMaster = async (
+    type: 'function' | 'shift' | 'work-center',
+    name: string,
+  ): Promise<boolean> => {
+    setMasterError('');
+    setMasterMessage('');
+    setSavingRegistry(type);
 
-    async function loadInitialMasters() {
-      setIsLoadingMasters(true);
-      setMasterError('');
+    try {
+      const response = await fetch('/api/master-data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, name }),
+      });
+      const data = (await response.json()) as MasterMutationResponse;
 
-      try {
-        const response = await fetch('/api/master-data');
-        const data = (await response.json()) as MasterDataResponse;
-
-        if (!response.ok) {
-          throw new Error(data.message ?? 'Unable to load master data.');
-        }
-
-        if (!ignore) {
-          setShifts(data.shifts ?? []);
-          setWorkCenters(data.workCenters ?? []);
-          setEmployees(data.employees ?? []);
-        }
-      } catch (error) {
-        if (!ignore) {
-          setMasterError(
-            error instanceof Error
-              ? error.message
-              : 'Unable to load master data.',
-          );
-        }
-      } finally {
-        if (!ignore) {
-          setIsLoadingMasters(false);
-        }
+      if (!response.ok) {
+        setMasterError(data.message ?? 'Unable to save master data.');
+        return false;
       }
+
+      await loadMasters();
+      setMasterMessage(data.message ?? 'Master data saved successfully.');
+      return true;
+    } catch {
+      setMasterError('Could not reach the master data service.');
+      return false;
+    } finally {
+      setSavingRegistry(null);
+    }
+  };
+
+  const handleCreateEmployee = async (payload: {
+    employeeId: string;
+    name: string;
+    role: string;
+  }): Promise<boolean> => {
+    setMasterError('');
+    setMasterMessage('');
+    setSavingRegistry('employee');
+
+    try {
+      const response = await fetch('/api/master-data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'employee',
+          employeeId: payload.employeeId,
+          name: payload.name,
+          role: payload.role,
+        }),
+      });
+      const data = (await response.json()) as MasterMutationResponse;
+
+      if (!response.ok) {
+        setMasterError(data.message ?? 'Unable to save employee.');
+        return false;
+      }
+
+      await loadMasters();
+      setMasterMessage(data.message ?? 'Employee saved successfully.');
+      return true;
+    } catch {
+      setMasterError('Could not reach the master data service.');
+      return false;
+    } finally {
+      setSavingRegistry(null);
+    }
+  };
+
+  const handleSaveEdit = async (nextValue: string) => {
+    if (!editTarget) {
+      return;
     }
 
-    loadInitialMasters();
+    setMasterError('');
+    setMasterMessage('');
+    setIsSubmittingEdit(true);
 
-    return () => {
-      ignore = true;
-    };
-  }, []);
+    try {
+      const bodyPayload =
+        editTarget.type === 'employee'
+          ? {
+              type: editTarget.type,
+              id: editTarget.id,
+              role: nextValue,
+            }
+          : {
+              type: editTarget.type,
+              id: editTarget.id,
+              name: nextValue,
+            };
+
+      const response = await fetch('/api/master-data', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+      });
+      const data = (await response.json()) as MasterMutationResponse;
+
+      if (!response.ok) {
+        setMasterError(data.message ?? 'Unable to update master record.');
+        return;
+      }
+
+      setEditTarget(null);
+      await loadMasters();
+      setMasterMessage(data.message ?? 'Master record updated successfully.');
+    } catch {
+      setMasterError('Could not reach the master data service.');
+    } finally {
+      setIsSubmittingEdit(false);
+    }
+  };
+
+  const handleConfirmDeactivate = async () => {
+    if (!deactivateTarget) {
+      return;
+    }
+
+    setMasterError('');
+    setMasterMessage('');
+    setIsSubmittingDeactivate(true);
+
+    try {
+      const response = await fetch(
+        `/api/master-data?type=${encodeURIComponent(deactivateTarget.type)}&id=${encodeURIComponent(String(deactivateTarget.id))}`,
+        { method: 'DELETE' },
+      );
+      const data = (await response.json()) as MasterMutationResponse;
+
+      if (!response.ok) {
+        setMasterError(data.message ?? 'Unable to deactivate master record.');
+        return;
+      }
+
+      setDeactivateTarget(null);
+      await loadMasters();
+      setMasterMessage(
+        data.message ?? 'Master record deactivated successfully.',
+      );
+    } catch {
+      setMasterError('Could not reach the master data service.');
+    } finally {
+      setIsSubmittingDeactivate(false);
+    }
+  };
+
+  const handleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number,
+  ) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+      return;
+    }
+    event.preventDefault();
+    const delta = event.key === 'ArrowRight' ? 1 : -1;
+    const nextIndex =
+      (currentIndex + delta + registryTabs.length) % registryTabs.length;
+    const nextTab = registryTabs[nextIndex];
+    setActiveRegistry(nextTab.key);
+    document.getElementById(`master-tab-${nextTab.key}`)?.focus();
+  };
 
   return (
     <AppShell pageTitle="Master Data">
-      {() => {
-        const saveMaster = async (
-          type: 'shift' | 'work-center' | 'employee',
-        ) => {
-          const setSaving =
-            type === 'shift'
-              ? setIsSavingShift
-              : type === 'work-center'
-                ? setIsSavingWorkCenter
-                : setIsSavingEmployee;
-
-          setSaving(true);
-          setMasterError('');
-          setMasterMessage('');
-
-          try {
-            const response = await fetch('/api/master-data', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                type,
-                name:
-                  type === 'shift'
-                    ? shiftName
-                    : type === 'work-center'
-                      ? workCenterName
-                      : employeeName,
-                employeeId,
-                role: employeeRole,
-              }),
-            });
-            const data = (await response.json()) as ApiResponse;
-
-            if (!response.ok) {
-              setMasterError(data.message ?? 'Unable to save master data.');
-              return;
-            }
-
-            await loadMasters();
-            setMasterMessage(data.message ?? 'Master data saved successfully.');
-
-            if (type === 'shift') {
-              setShiftName('');
-            } else if (type === 'work-center') {
-              setWorkCenterName('');
-            } else {
-              setEmployeeId('');
-              setEmployeeName('');
-              setEmployeeRole('');
-            }
-          } catch {
-            setMasterError('Could not reach the master data service.');
-          } finally {
-            setSaving(false);
-          }
-        };
+      {(user) => {
+        const isAdmin = hasRole(user.roles, 'Admin');
 
         return (
-          <section className="w-full px-3 py-6 sm:px-5 lg:px-8">
-            <div className="mb-6 rounded-lg border border-slate-200 bg-white px-5 py-4 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-2xl font-semibold text-slate-950">
-                    Master Data Setup
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Add active shifts, work centers, and employees.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
-                    Shifts: {shifts.length}
-                  </span>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
-                    Work Centers: {workCenters.length}
-                  </span>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
-                    Employees: {employees.length}
-                  </span>
-                </div>
+          <MotionConfig reducedMotion="user">
+            <div className="master-ledger-surface min-h-[calc(100vh-4rem)] w-full px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+              <div className="mx-auto w-full max-w-[1440px]">
+                {/* Asymmetric Editorial Masthead + Calibration Gate */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, ease: 'easeOut' }}
+                  className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(390px,0.9fr)] xl:items-stretch"
+                >
+                  <header className="flex flex-col justify-between rounded-2xl border border-[var(--ml-rule)] bg-[var(--ml-surface)] p-5 shadow-xs sm:p-7">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="master-mono inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ml-pine)]">
+                          <span
+                            className="h-2 w-2 rounded-xs bg-[var(--ml-amber)]"
+                            aria-hidden="true"
+                          />
+                          Plant Reference Architecture
+                        </span>
+                        <span className="master-mono rounded-md border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ml-ink-muted)]">
+                          {isLoadingMasters
+                            ? 'Syncing Ledgers...'
+                            : `${functions.length + employees.length + shifts.length + workCenters.length} Active Records`}
+                        </span>
+                      </div>
+
+                      <h2 className="master-display mt-3 text-2xl font-bold tracking-tight text-[var(--ml-ink)] sm:text-3xl">
+                        Master Data Control Ledger
+                      </h2>
+                      <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--ml-ink-muted)]">
+                        Configure plant functions for reporting hierarchies,
+                        register sign-off personnel directly from Darwin HRIS,
+                        and maintain canonical shifts and work centers.
+                      </p>
+                    </div>
+
+                    {/* 4-Registry Numbered Index Tabs */}
+                    <div
+                      role="tablist"
+                      aria-label="Master Data Registries"
+                      className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+                    >
+                      {registryTabs.map((tab, index) => {
+                        const isActive = activeRegistry === tab.key;
+                        return (
+                          <button
+                            key={tab.key}
+                            id={`master-tab-${tab.key}`}
+                            role="tab"
+                            type="button"
+                            aria-selected={isActive}
+                            aria-controls={`master-panel-${tab.key}`}
+                            tabIndex={isActive ? 0 : -1}
+                            onClick={() => setActiveRegistry(tab.key)}
+                            onKeyDown={(event) =>
+                              handleTabKeyDown(event, index)
+                            }
+                            className={`group relative cursor-pointer overflow-hidden rounded-xl border px-3.5 py-3 text-left transition-all duration-150 ${
+                              isActive
+                                ? 'border-[var(--ml-pine)] bg-[var(--ml-pine-tint)] shadow-xs'
+                                : 'border-[var(--ml-rule)] bg-[var(--ml-paper-soft)] hover:border-[var(--ml-rule-strong)] hover:bg-white'
+                            }`}
+                          >
+                            {isActive ? (
+                              <motion.span
+                                layoutId="master-registry-indicator"
+                                className="absolute inset-x-0 top-0 h-[3px] bg-[var(--ml-amber)]"
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 420,
+                                  damping: 34,
+                                }}
+                              />
+                            ) : null}
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`master-mono text-[11px] font-semibold ${
+                                  isActive
+                                    ? 'text-[var(--ml-amber)]'
+                                    : 'text-[var(--ml-ink-muted)]'
+                                }`}
+                              >
+                                {tab.index}
+                              </span>
+                              <span
+                                className={`master-mono rounded-md px-1.5 py-0.5 text-xs font-bold tabular-nums ${
+                                  isActive
+                                    ? 'bg-[var(--ml-pine)] text-white'
+                                    : 'bg-white text-[var(--ml-ink)] ring-1 ring-[var(--ml-rule)]'
+                                }`}
+                              >
+                                {tab.count}
+                              </span>
+                            </div>
+                            <p className="master-display mt-2 truncate text-sm font-semibold text-[var(--ml-ink)]">
+                              {tab.label}
+                            </p>
+                            <p className="master-mono mt-0.5 truncate text-[10px] uppercase tracking-wider text-[var(--ml-ink-muted)]">
+                              {tab.sourceLabel}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </header>
+
+                  <CalibrationStrip
+                    toleranceKg={toleranceKg}
+                    toleranceInput={toleranceInput}
+                    toleranceError={toleranceError}
+                    toleranceUpdatedBy={toleranceUpdatedBy}
+                    toleranceUpdatedAt={toleranceUpdatedAt}
+                    isAdmin={isAdmin}
+                    isSavingTolerance={isSavingTolerance}
+                    isLoadingMasters={isLoadingMasters}
+                    onToleranceChange={(nextValue) => {
+                      setToleranceInput(nextValue);
+                      if (toleranceError) {
+                        setToleranceError(validateToleranceInput(nextValue));
+                      }
+                    }}
+                    onToleranceBlur={() =>
+                      setToleranceError(validateToleranceInput(toleranceInput))
+                    }
+                    onPresetSelect={(presetKg) => {
+                      const nextStr = presetKg.toFixed(2);
+                      setToleranceInput(nextStr);
+                      setToleranceError(undefined);
+                    }}
+                    onSubmit={() => void handleSaveTolerance(isAdmin)}
+                  />
+                </motion.div>
+
+                <AlertBanner tone="error" message={masterError} />
+                <AlertBanner tone="success" message={masterMessage} />
+
+                {/* Active Registry Workbench */}
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activeRegistry}
+                    id={`master-panel-${activeRegistry}`}
+                    role="tabpanel"
+                    aria-labelledby={`master-tab-${activeRegistry}`}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16, ease: 'easeOut' }}
+                  >
+                    {activeRegistry === 'employee' ? (
+                      <EmployeeRegistryPanel
+                        employees={employees}
+                        isLoadingMasters={isLoadingMasters}
+                        isSaving={savingRegistry === 'employee'}
+                        isAdmin={isAdmin}
+                        onCreateEmployee={handleCreateEmployee}
+                        onRequestEdit={setEditTarget}
+                        onRequestDeactivate={setDeactivateTarget}
+                      />
+                    ) : null}
+
+                    {activeRegistry === 'function' ? (
+                      <SimpleRegistryPanel
+                        config={{
+                          type: 'function',
+                          indexCode: '02',
+                          eyebrow: 'Function Master',
+                          composerTitle: 'Add Plant Function',
+                          composerDescription:
+                            'Functions categorize operational units in Reporting Officer assignments across the Admin Portal.',
+                          directoryTitle: 'Configured Functions',
+                          directorySubtitle:
+                            'Active functions available in dbo.Function_Master',
+                          inputId: 'master-function-name',
+                          fieldLabel: 'Function Name *',
+                          placeholder: 'Hot Strip Mill',
+                          submitLabel: 'Add Function',
+                          searchPlaceholder: 'Filter functions...',
+                          emptyMessage: 'No active functions configured yet.',
+                          loadingMessage: 'Loading functions...',
+                          idPrefix: 'FN',
+                          maxLength: 100,
+                          duplicateError: 'This function already exists.',
+                          requiredLabel: 'Function name',
+                          showUsageColumn: true,
+                        }}
+                        items={functionItems}
+                        isLoadingMasters={isLoadingMasters}
+                        isSaving={savingRegistry === 'function'}
+                        isAdmin={isAdmin}
+                        onCreate={(name) =>
+                          handleCreateSimpleMaster('function', name)
+                        }
+                        onRequestEdit={setEditTarget}
+                        onRequestDeactivate={setDeactivateTarget}
+                      />
+                    ) : null}
+
+                    {activeRegistry === 'shift' ? (
+                      <SimpleRegistryPanel
+                        config={{
+                          type: 'shift',
+                          indexCode: '03',
+                          eyebrow: 'Shift Schedule',
+                          composerTitle: 'Add Shift Code',
+                          composerDescription:
+                            'Register shift identifiers used by operators when logging coil and weight accountability records.',
+                          directoryTitle: 'Active Shifts',
+                          directorySubtitle:
+                            'Configured shift codes available in Weight Entries',
+                          inputId: 'master-shift-name',
+                          fieldLabel: 'Shift Name *',
+                          placeholder: 'A',
+                          submitLabel: 'Add Shift',
+                          searchPlaceholder: 'Filter shifts...',
+                          emptyMessage: 'No active shifts found.',
+                          loadingMessage: 'Loading shifts...',
+                          idPrefix: 'SH',
+                          maxLength: 10,
+                          duplicateError: 'This shift already exists.',
+                          requiredLabel: 'Shift name',
+                        }}
+                        items={shiftItems}
+                        isLoadingMasters={isLoadingMasters}
+                        isSaving={savingRegistry === 'shift'}
+                        isAdmin={isAdmin}
+                        onCreate={(name) =>
+                          handleCreateSimpleMaster('shift', name)
+                        }
+                        onRequestEdit={setEditTarget}
+                        onRequestDeactivate={setDeactivateTarget}
+                      />
+                    ) : null}
+
+                    {activeRegistry === 'work-center' ? (
+                      <SimpleRegistryPanel
+                        config={{
+                          type: 'work-center',
+                          indexCode: '04',
+                          eyebrow: 'Line & Mill Centers',
+                          composerTitle: 'Add Work Center',
+                          composerDescription:
+                            'Define active mills, slitting lines, and weighing stations selectable in production entries.',
+                          directoryTitle: 'Work Centers',
+                          directorySubtitle:
+                            'Active production work centers in dbo.WorkCenters',
+                          inputId: 'master-work-center-name',
+                          fieldLabel: 'Work Center Name *',
+                          placeholder: 'Mill 1',
+                          submitLabel: 'Add Work Center',
+                          searchPlaceholder: 'Filter work centers...',
+                          emptyMessage: 'No active work centers found.',
+                          loadingMessage: 'Loading work centers...',
+                          idPrefix: 'WC',
+                          maxLength: 100,
+                          duplicateError: 'This work center already exists.',
+                          requiredLabel: 'Work center name',
+                        }}
+                        items={workCenterItems}
+                        isLoadingMasters={isLoadingMasters}
+                        isSaving={savingRegistry === 'work-center'}
+                        isAdmin={isAdmin}
+                        onCreate={(name) =>
+                          handleCreateSimpleMaster('work-center', name)
+                        }
+                        onRequestEdit={setEditTarget}
+                        onRequestDeactivate={setDeactivateTarget}
+                      />
+                    ) : null}
+                  </motion.div>
+                </AnimatePresence>
               </div>
             </div>
 
-            {masterError ? (
-              <p className="mb-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                {masterError}
-              </p>
+            {editTarget ? (
+              <EditMasterModal
+                key={`${editTarget.type}-${editTarget.id}`}
+                target={editTarget}
+                isSubmitting={isSubmittingEdit}
+                onCancel={() => {
+                  if (!isSubmittingEdit) {
+                    setEditTarget(null);
+                  }
+                }}
+                onSubmit={handleSaveEdit}
+              />
             ) : null}
 
-            {masterMessage ? (
-              <p className="mb-5 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                {masterMessage}
-              </p>
-            ) : null}
-
-            <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-4">
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  saveMaster('shift');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.08)] 2xl:col-span-1"
-              >
-                <label className="block">
-                  <span className="mb-2 block text-sm font-medium text-slate-700">
-                    Shift Name
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={10}
-                    value={shiftName}
-                    onChange={(event) => setShiftName(event.target.value)}
-                    className="h-11 w-full rounded-md border border-slate-300 px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                    placeholder="A"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={isSavingShift || isLoadingMasters}
-                  className="mt-4 h-10 rounded-md bg-[#123c35] px-4 text-sm font-semibold text-white transition hover:bg-[#0f302b] disabled:cursor-not-allowed disabled:bg-slate-400"
-                >
-                  {isSavingShift ? 'Saving...' : 'Add Shift'}
-                </button>
-              </form>
-
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  saveMaster('work-center');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.08)] 2xl:col-span-1"
-              >
-                <label className="block">
-                  <span className="mb-2 block text-sm font-medium text-slate-700">
-                    Work Center Name
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={100}
-                    value={workCenterName}
-                    onChange={(event) => setWorkCenterName(event.target.value)}
-                    className="h-11 w-full rounded-md border border-slate-300 px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                    placeholder="Mill 1"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={isSavingWorkCenter || isLoadingMasters}
-                  className="mt-4 h-10 rounded-md bg-[#123c35] px-4 text-sm font-semibold text-white transition hover:bg-[#0f302b] disabled:cursor-not-allowed disabled:bg-slate-400"
-                >
-                  {isSavingWorkCenter ? 'Saving...' : 'Add Work Center'}
-                </button>
-              </form>
-
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  saveMaster('employee');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.08)] lg:col-span-2 2xl:col-span-2"
-              >
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                  <label className="block">
-                    <span className="mb-2 block text-sm font-medium text-slate-700">
-                      Employee ID
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      maxLength={20}
-                      value={employeeId}
-                      onChange={(event) => setEmployeeId(event.target.value)}
-                      className="h-11 w-full rounded-md border border-slate-300 px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                      placeholder="90012026"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-2 block text-sm font-medium text-slate-700">
-                      Employee Name
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      maxLength={100}
-                      value={employeeName}
-                      onChange={(event) => setEmployeeName(event.target.value)}
-                      className="h-11 w-full rounded-md border border-slate-300 px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                      placeholder="Ashutosh Agrawal"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-2 block text-sm font-medium text-slate-700">
-                      Role
-                    </span>
-                    <input
-                      type="text"
-                      maxLength={50}
-                      value={employeeRole}
-                      onChange={(event) => setEmployeeRole(event.target.value)}
-                      className="h-11 w-full rounded-md border border-slate-300 px-3 outline-none transition focus:border-[#1b8484] focus:ring-4 focus:ring-[#1b8484]/15"
-                      placeholder="Operator"
-                    />
-                  </label>
-                </div>
-                <button
-                  type="submit"
-                  disabled={isSavingEmployee || isLoadingMasters}
-                  className="mt-4 h-10 rounded-md bg-[#123c35] px-4 text-sm font-semibold text-white transition hover:bg-[#0f302b] disabled:cursor-not-allowed disabled:bg-slate-400"
-                >
-                  {isSavingEmployee ? 'Saving...' : 'Add Employee'}
-                </button>
-              </form>
-            </div>
-
-            <div className="mt-8 grid gap-5 xl:grid-cols-4">
-              <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.06)]">
-                <h2 className="text-lg font-semibold">Shift Grid</h2>
-                <div className="mt-4 overflow-x-auto rounded-md border border-slate-200">
-                  <table className="w-full border-collapse text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="px-4 py-3 font-semibold">ID</th>
-                        <th className="px-4 py-3 font-semibold">Shift</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {shifts.length > 0 ? (
-                        shifts.map((shift) => (
-                          <tr
-                            key={shift.ShiftID}
-                            className="transition hover:bg-[#f8faf9]"
-                          >
-                            <td className="px-4 py-3 font-semibold text-slate-800">
-                              {shift.ShiftID}
-                            </td>
-                            <td className="px-4 py-3 text-slate-700">
-                              {shift.ShiftName}
-                            </td>
-                          </tr>
-                        ))
-                      ) : (
-                        <tr>
-                          <td
-                            colSpan={2}
-                            className="px-4 py-6 text-center text-slate-500"
-                          >
-                            No active shifts found.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.06)]">
-                <h2 className="text-lg font-semibold">Work Center Grid</h2>
-                <div className="mt-4 overflow-x-auto rounded-md border border-slate-200">
-                  <table className="w-full border-collapse text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="px-4 py-3 font-semibold">ID</th>
-                        <th className="px-4 py-3 font-semibold">
-                          Work Center
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {workCenters.length > 0 ? (
-                        workCenters.map((workCenter) => (
-                          <tr
-                            key={workCenter.WorkCenterID}
-                            className="transition hover:bg-[#f8faf9]"
-                          >
-                            <td className="px-4 py-3 font-semibold text-slate-800">
-                              {workCenter.WorkCenterID}
-                            </td>
-                            <td className="px-4 py-3 text-slate-700">
-                              {workCenter.WorkCenterName}
-                            </td>
-                          </tr>
-                        ))
-                      ) : (
-                        <tr>
-                          <td
-                            colSpan={2}
-                            className="px-4 py-6 text-center text-slate-500"
-                          >
-                            No active work centers found.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-[0_18px_60px_rgba(15,23,42,0.06)] xl:col-span-2">
-                <h2 className="text-lg font-semibold">Employee Grid</h2>
-                <div className="mt-4 overflow-x-auto rounded-md border border-slate-200">
-                  <table className="min-w-[520px] w-full border-collapse text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="px-4 py-3 font-semibold">
-                          Employee ID
-                        </th>
-                        <th className="px-4 py-3 font-semibold">Name</th>
-                        <th className="px-4 py-3 font-semibold">Role</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {employees.length > 0 ? (
-                        employees.map((employee) => (
-                          <tr
-                            key={employee.EmployeeID}
-                            className="hover:bg-slate-50"
-                          >
-                            <td className="px-4 py-3 font-semibold text-slate-800">
-                              {employee.EmployeeID}
-                            </td>
-                            <td className="px-4 py-3 text-slate-700">
-                              {employee.EmployeeName ?? '-'}
-                            </td>
-                            <td className="px-4 py-3 text-slate-700">
-                              {employee.Role ?? '-'}
-                            </td>
-                          </tr>
-                        ))
-                      ) : (
-                        <tr>
-                          <td
-                            colSpan={3}
-                            className="px-4 py-6 text-center text-slate-500"
-                          >
-                            No active employees found.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            </div>
-          </section>
+            <ConfirmDeactivateMasterModal
+              target={deactivateTarget}
+              isSubmitting={isSubmittingDeactivate}
+              onCancel={() => {
+                if (!isSubmittingDeactivate) {
+                  setDeactivateTarget(null);
+                }
+              }}
+              onConfirm={handleConfirmDeactivate}
+            />
+          </MotionConfig>
         );
       }}
     </AppShell>
