@@ -83,8 +83,8 @@ export function createEmptyWeightEntryForm(): WeightEntryForm {
 }
 
 export function formatEmployee(
-  employeeId: string | null,
-  employeeName: string | null,
+  employeeId: string | null | undefined,
+  employeeName: string | null | undefined,
 ) {
   return [employeeName, employeeId].filter(Boolean).join(' - ') || '-';
 }
