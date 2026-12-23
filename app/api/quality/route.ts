@@ -11,6 +11,7 @@ import {
   parseJsonBody,
   requirePositiveIntList,
 } from '@/lib/server/validation';
+import { getWeightToleranceConfig } from '@/lib/server/weightToleranceStore';
 
 function parseQualityDecision(value: unknown): QualityDecision {
   const decision = typeof value === 'string' ? value.trim() : '';
@@ -29,10 +30,14 @@ export async function GET() {
       return auth.response;
     }
 
-    const samples = await listQualitySamples(auth.employeeCode);
+    const [samples, toleranceConfig] = await Promise.all([
+      listQualitySamples(auth.employeeCode),
+      getWeightToleranceConfig(),
+    ]);
     return NextResponse.json({
       success: true,
       samples,
+      toleranceKg: toleranceConfig.toleranceKg,
     });
   } catch (error) {
     return handleRouteError(

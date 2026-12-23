@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/server/auth';
+import {
+  requireReportingOfficerSession,
+  requireSession,
+  requireWeightEntrySession,
+} from '@/lib/server/auth';
 import { ApiError, handleRouteError } from '@/lib/server/errors';
 import {
   updateReportingApproval,
@@ -78,6 +82,14 @@ export async function POST(request: Request) {
     const approvalStatus = parseApprovalStatus(body.approvalStatus);
     const remark = optionalTrimmedString(body.remark, 'Approval remark', 500);
 
+    const scopedAuth =
+      approvalStatus === 'Pending'
+        ? await requireWeightEntrySession()
+        : await requireReportingOfficerSession();
+    if (!scopedAuth.ok) {
+      return scopedAuth.response;
+    }
+
     if (
       approvalFor.toLowerCase() === 'reporting' &&
       reportingEmployeeCodes.length === 0
@@ -88,7 +100,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await updateReportingApproval(auth.employeeCode, {
+    const result = await updateReportingApproval(scopedAuth.employeeCode, {
       entryIds,
       approvalFor,
       sendToRole,

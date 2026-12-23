@@ -1,8 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import AlertBanner from '@/app/components/AlertBanner';
 import AppShell from '@/app/components/AppShell';
+import { hasInstrumentationRole, hasQualityRole, hasRole } from '@/lib/roles';
 import StatusModal, {
   type StatusModalState,
 } from '@/app/components/StatusModal';
@@ -13,16 +16,21 @@ import WeightEntryGridSection from '@/app/components/WeightEntryGridSection';
 import {
   hasFieldErrors,
   validateDecimalInput,
-  validateIsoDateInput,
+  validateIsoDateTimeInput,
   validateTextLength,
   type FieldErrors,
 } from '@/app/lib/formValidation';
 import {
   HIGH_VARIANCE_THRESHOLD_KG,
   createEmptyWeightEntryForm,
+  findShiftByCode,
   formatDecimal,
+  getLocalDateTimeWithSeconds,
+  getShiftCodeForDate,
+  getShiftTimeRangeLabel,
   isHighVarianceWeight,
   isReportingApprovalLocked,
+  isReportingApprovalRequired,
   type Employee,
   type Shift,
   type WeightEntryForm,
@@ -44,7 +52,22 @@ type WeightEntriesResponse = {
   success?: boolean;
   message?: string;
   entries?: WeightEntryRecord[];
+  scope?: 'own' | 'all';
 };
+
+function isOwnWeightEntry(
+  entry: WeightEntryRecord,
+  employeeCode: string,
+): boolean {
+  const normalizedUser = employeeCode.trim().toUpperCase();
+  if (!normalizedUser) {
+    return false;
+  }
+  return (
+    entry.CrBy?.trim().toUpperCase() === normalizedUser ||
+    entry.EnteredBy?.trim().toUpperCase() === normalizedUser
+  );
+}
 
 type ApiResponse = {
   success?: boolean;
@@ -52,6 +75,7 @@ type ApiResponse = {
   entryId?: number;
   instrumentationIntimated?: boolean;
   toleranceKg?: number;
+  emailSent?: boolean;
 };
 
 function validateWeightEntryField(
@@ -60,7 +84,7 @@ function validateWeightEntryField(
 ): string | undefined {
   switch (field) {
     case 'entryDate':
-      return validateIsoDateInput(form.entryDate, 'Entry date');
+      return validateIsoDateTimeInput(form.entryDate, 'Entry date & time');
     case 'shiftId':
       return form.shiftId.trim() ? undefined : 'Please select a shift.';
     case 'workCenterId':
@@ -106,7 +130,21 @@ function validateWeightEntryForm(
 }
 
 export default function WeightEntriesPage() {
+  const { data: session } = useSession();
+  const isInReportingTeam = Boolean(session?.user?.isInReportingTeam);
+  const isAdminSession = hasRole(session?.user?.roles, 'Admin');
+  const sessionEmployeeCode =
+    session?.user?.employeeCode || session?.user?.id || '';
+  const canAccessWeightEntries = isInReportingTeam || isAdminSession;
+
+  const isEntryOwnedByCurrentUser = useCallback(
+    (entry: WeightEntryRecord) =>
+      !isAdminSession || isOwnWeightEntry(entry, sessionEmployeeCode),
+    [isAdminSession, sessionEmployeeCode],
+  );
+
   const [form, setForm] = useState<WeightEntryForm>(createEmptyWeightEntryForm);
+  const [liveNow, setLiveNow] = useState<Date>(() => new Date());
   const [fieldErrors, setFieldErrors] = useState<
     FieldErrors<WeightEntryFieldName>
   >({});
@@ -129,29 +167,19 @@ export default function WeightEntriesPage() {
   const [entryError, setEntryError] = useState('');
   const [modal, setModal] = useState<StatusModalState | null>(null);
 
-  const syncWorkspaceData = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [masterResponse, entriesResponse] = await Promise.all([
-        fetch('/api/master-data', { signal }),
-        fetch('/api/weight-entries', { signal }),
-      ]);
-      const masterData = (await masterResponse.json()) as MasterDataResponse;
-      const entriesData =
-        (await entriesResponse.json()) as WeightEntriesResponse;
-
-      if (!masterResponse.ok) {
-        throw new Error(masterData.message ?? 'Unable to load master data.');
-      }
-
-      if (!entriesResponse.ok) {
-        throw new Error(entriesData.message ?? 'Unable to load weight entries.');
-      }
-
+  const applyWorkspaceData = useCallback(
+    (masterData: MasterDataResponse, entriesData: WeightEntriesResponse) => {
       const nextEntries = entriesData.entries ?? [];
       setShifts(masterData.shifts ?? []);
       setWorkCenters(masterData.workCenters ?? []);
       setEmployees(masterData.employees ?? []);
       setQualityEmployees(masterData.qualityEmployees ?? []);
+      const nextToleranceKg =
+        typeof masterData.toleranceKg === 'number' &&
+        Number.isFinite(masterData.toleranceKg) &&
+        masterData.toleranceKg > 0
+          ? masterData.toleranceKg
+          : HIGH_VARIANCE_THRESHOLD_KG;
       if (
         typeof masterData.toleranceKg === 'number' &&
         Number.isFinite(masterData.toleranceKg) &&
@@ -165,42 +193,148 @@ export default function WeightEntriesPage() {
           nextEntries
             .filter(
               (entry) =>
-                !isReportingApprovalLocked(entry.ReportingApprovalStatus),
+                isReportingApprovalRequired(entry, nextToleranceKg) &&
+                !isReportingApprovalLocked(entry.ReportingApprovalStatus) &&
+                isEntryOwnedByCurrentUser(entry),
             )
             .map((entry) => entry.EntryID),
         );
         return current.filter((entryId) => selectableIds.has(entryId));
       });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        return;
-      }
+    },
+    [isEntryOwnedByCurrentUser],
+  );
 
-      setEntryError(
-        error instanceof Error ? error.message : 'Unable to load page data.',
-      );
-    } finally {
-      if (!signal?.aborted) {
-        setIsLoading(false);
-      }
+  const fetchWorkspaceData = useCallback(async (signal?: AbortSignal) => {
+    const [masterResponse, entriesResponse] = await Promise.all([
+      fetch('/api/master-data', { signal }),
+      fetch('/api/weight-entries', { signal }),
+    ]);
+    const masterData = (await masterResponse.json()) as MasterDataResponse;
+    const entriesData = (await entriesResponse.json()) as WeightEntriesResponse;
+
+    if (!masterResponse.ok) {
+      throw new Error(masterData.message ?? 'Unable to load master data.');
     }
+
+    if (!entriesResponse.ok) {
+      throw new Error(entriesData.message ?? 'Unable to load weight entries.');
+    }
+
+    return { masterData, entriesData };
   }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     setIsLoading(true);
     setEntryError('');
-    await syncWorkspaceData();
-  }, [syncWorkspaceData]);
+    try {
+      const { masterData, entriesData } = await fetchWorkspaceData();
+      applyWorkspaceData(masterData, entriesData);
+    } catch (error) {
+      setEntryError(
+        error instanceof Error ? error.message : 'Unable to load page data.',
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [applyWorkspaceData, fetchWorkspaceData]);
 
   useEffect(() => {
+    if (!canAccessWeightEntries) {
+      return;
+    }
+
+    let cancelled = false;
     const controller = new AbortController();
-    void syncWorkspaceData(controller.signal);
-    return () => controller.abort();
-  }, [syncWorkspaceData]);
+
+    fetchWorkspaceData(controller.signal)
+      .then(({ masterData, entriesData }) => {
+        if (!cancelled && !controller.signal.aborted) {
+          applyWorkspaceData(masterData, entriesData);
+        }
+      })
+      .catch((error) => {
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === 'AbortError')
+        ) {
+          return;
+        }
+
+        setEntryError(
+          error instanceof Error ? error.message : 'Unable to load page data.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [applyWorkspaceData, canAccessWeightEntries, fetchWorkspaceData]);
+
+  useEffect(() => {
+    const INTERVAL_MS = 5000;
+    let timeoutId: number | undefined;
+
+    const scheduleNextTick = () => {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+      const delay = INTERVAL_MS - (Date.now() % INTERVAL_MS);
+      timeoutId = window.setTimeout(() => {
+        setLiveNow(new Date());
+        scheduleNextTick();
+      }, delay);
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        setLiveNow(new Date());
+        scheduleNextTick();
+      }
+    };
+
+    scheduleNextTick();
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, []);
+
+  const autoShiftCode = useMemo(() => getShiftCodeForDate(liveNow), [liveNow]);
+  const autoShiftRangeLabel = useMemo(
+    () => getShiftTimeRangeLabel(autoShiftCode),
+    [autoShiftCode],
+  );
+  const autoSelectedShift = useMemo(
+    () => findShiftByCode(shifts, autoShiftCode),
+    [autoShiftCode, shifts],
+  );
+  const effectiveShiftId = autoSelectedShift
+    ? String(autoSelectedShift.ShiftID)
+    : form.shiftId;
+  const liveDateTime = useMemo(
+    () => getLocalDateTimeWithSeconds(liveNow),
+    [liveNow],
+  );
 
   const selectedShift = useMemo(
-    () => shifts.find((shift) => String(shift.ShiftID) === form.shiftId),
-    [form.shiftId, shifts],
+    () =>
+      autoSelectedShift ??
+      shifts.find((shift) => String(shift.ShiftID) === form.shiftId),
+    [autoSelectedShift, form.shiftId, shifts],
   );
 
   const selectedWorkCenter = useMemo(
@@ -230,10 +364,13 @@ export default function WeightEntriesPage() {
     () =>
       entries
         .filter(
-          (entry) => !isReportingApprovalLocked(entry.ReportingApprovalStatus),
+          (entry) =>
+            isReportingApprovalRequired(entry, toleranceKg) &&
+            !isReportingApprovalLocked(entry.ReportingApprovalStatus) &&
+            isEntryOwnedByCurrentUser(entry),
         )
         .map((entry) => entry.EntryID),
-    [entries],
+    [entries, isEntryOwnedByCurrentUser, toleranceKg],
   );
 
   const selectedEntryIdSet = useMemo(
@@ -250,16 +387,21 @@ export default function WeightEntriesPage() {
       entries.filter(
         (entry) =>
           selectedEntryIdSet.has(entry.EntryID) &&
-          !isReportingApprovalLocked(entry.ReportingApprovalStatus),
+          isReportingApprovalRequired(entry, toleranceKg) &&
+          !isReportingApprovalLocked(entry.ReportingApprovalStatus) &&
+          isEntryOwnedByCurrentUser(entry),
       ),
-    [entries, selectedEntryIdSet],
+    [entries, isEntryOwnedByCurrentUser, selectedEntryIdSet, toleranceKg],
   );
 
   const pendingReportingApprovalCount = useMemo(
     () =>
-      entries.filter((entry) => entry.ReportingApprovalStatus === 'Pending')
-        .length,
-    [entries],
+      entries.filter(
+        (entry) =>
+          isReportingApprovalRequired(entry, toleranceKg) &&
+          entry.ReportingApprovalStatus === 'Pending',
+      ).length,
+    [entries, toleranceKg],
   );
 
   const updateField =
@@ -294,6 +436,53 @@ export default function WeightEntriesPage() {
   return (
     <AppShell pageTitle="Weight Entries">
       {(user) => {
+        const isUserInReportingTeam = Boolean(user.isInReportingTeam);
+        const isUserAdmin = hasRole(user.roles, 'Admin');
+        const isAdminReadOnly = isUserAdmin && !isUserInReportingTeam;
+
+        if (!isUserInReportingTeam && !isUserAdmin) {
+          const fallbackLinks = [
+            ...(user.isReportingOfficer
+              ? [{ href: '/reporting-approval', label: 'Reporting Approval' }]
+              : []),
+            ...(hasQualityRole(user.roles, user.roleIds)
+              ? [{ href: '/quality', label: 'Quality Approval' }]
+              : []),
+            ...(hasInstrumentationRole(user.roles, user.roleIds)
+              ? [{ href: '/instrumentation', label: 'Instrumentation' }]
+              : []),
+            { href: '/master-data', label: 'Master Data' },
+          ];
+
+          return (
+            <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-5 text-sm text-amber-950"
+              >
+                <p className="font-semibold">
+                  Weight Entries access is not enabled for your account.
+                </p>
+                <p className="mt-1 text-xs leading-5 text-amber-900">
+                  Only employees added with an active reporting officer in the
+                  Admin Portal can create weight entries.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {fallbackLinks.map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="inline-flex h-9 items-center rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
+                    >
+                      Go to {item.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </section>
+          );
+        }
+
         const currentEmployeeCode = user.employeeCode || user.userId || '';
         const matchedOperationEmployee = employees.find(
           (employee) =>
@@ -304,11 +493,17 @@ export default function WeightEntriesPage() {
           matchedOperationEmployee?.EmployeeID ?? currentEmployeeCode;
         const effectiveForm: WeightEntryForm = {
           ...form,
+          entryDate: liveDateTime,
+          shiftId: effectiveShiftId,
           operationSignBy: defaultOperationSignBy,
         };
 
         const toggleEntrySelection = (entry: WeightEntryRecord) => {
-          if (isReportingApprovalLocked(entry.ReportingApprovalStatus)) {
+          if (
+            !isReportingApprovalRequired(entry, toleranceKg) ||
+            isReportingApprovalLocked(entry.ReportingApprovalStatus) ||
+            !isEntryOwnedByCurrentUser(entry)
+          ) {
             return;
           }
 
@@ -330,6 +525,22 @@ export default function WeightEntriesPage() {
             }
 
             return Array.from(new Set([...current, ...visibleEntryIds]));
+          });
+        };
+
+        const toggleSelectVisible = (
+          entryIds: number[],
+          shouldSelect: boolean,
+        ) => {
+          if (entryIds.length === 0) {
+            return;
+          }
+          const targetIdSet = new Set(entryIds);
+          setSelectedEntryIds((current) => {
+            if (!shouldSelect) {
+              return current.filter((entryId) => !targetIdSet.has(entryId));
+            }
+            return Array.from(new Set([...current, ...entryIds]));
           });
         };
 
@@ -361,6 +572,18 @@ export default function WeightEntriesPage() {
                 ),
               ),
             );
+            return;
+          }
+
+          const withinToleranceEntries = selectedEntries.filter(
+            (entry) => !isReportingApprovalRequired(entry, toleranceKg),
+          );
+
+          if (withinToleranceEntries.length > 0) {
+            setEntryError(
+              `Reporting approval is not required for entries within the ±${formatDecimal(toleranceKg)} kg tolerance limit.`,
+            );
+            setEntryMessage('');
             return;
           }
 
@@ -457,7 +680,21 @@ export default function WeightEntriesPage() {
           setEntryError('');
           setEntryMessage('');
 
-          const nextErrors = validateWeightEntryForm(effectiveForm);
+          const submitNow = new Date();
+          const submitShift = findShiftByCode(
+            shifts,
+            getShiftCodeForDate(submitNow),
+          );
+          const submitForm: WeightEntryForm = {
+            ...effectiveForm,
+            entryDate: getLocalDateTimeWithSeconds(submitNow),
+            shiftId: submitShift
+              ? String(submitShift.ShiftID)
+              : effectiveForm.shiftId,
+          };
+          setLiveNow(submitNow);
+
+          const nextErrors = validateWeightEntryForm(submitForm);
           setFieldErrors(nextErrors);
           setTouchedFields({
             entryDate: true,
@@ -489,7 +726,7 @@ export default function WeightEntriesPage() {
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
-                ...effectiveForm,
+                ...submitForm,
               }),
             });
 
@@ -514,7 +751,9 @@ export default function WeightEntriesPage() {
               : (data.message ?? 'Weight entry saved successfully.');
             setEntryMessage(
               hadHighVariance
-                ? `${savedBaseMessage} Note: Weight difference exceeds ±${formatDecimal(activeTolerance)} kg — instrumentation team will be intimated.`
+                ? data.emailSent
+                  ? `${savedBaseMessage} Note: Weight difference reaches ±${formatDecimal(activeTolerance)} kg — notification email sent to your reporting officer and the instrumentation team.`
+                  : `${savedBaseMessage} Note: Weight difference reaches ±${formatDecimal(activeTolerance)} kg — reporting approval and instrumentation review are required (email could not be sent).`
                 : savedBaseMessage,
             );
             setForm(createEmptyWeightEntryForm());
@@ -537,29 +776,56 @@ export default function WeightEntriesPage() {
             <AlertBanner tone="error" message={entryError} />
             <AlertBanner tone="success" message={entryMessage} />
 
-            <WeightEntryFormSection
-              user={user}
-              form={effectiveForm}
-              fieldErrors={fieldErrors}
-              shifts={shifts}
-              workCenters={workCenters}
-              employees={employees}
-              qualityEmployees={qualityEmployees}
-              entriesCount={entries.length}
-              pendingReportingApprovalCount={pendingReportingApprovalCount}
-              selectedShift={selectedShift}
-              selectedWorkCenter={selectedWorkCenter}
-              weightDifference={weightDifference}
-              toleranceKg={toleranceKg}
-              isLoading={isLoading}
-              isSavingEntry={isSavingEntry}
-              onFieldChange={updateField}
-              onFieldBlur={handleFieldBlur}
-              onSubmit={handleSubmit}
-            />
+            {isAdminReadOnly ? (
+              <div className="mb-2 flex flex-col gap-3 rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    All Weight Entries (Admin View)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Showing the latest 100 entries across all users. Add your
+                    account in the Admin Portal to create new weight entries.
+                  </p>
+                </div>
+                <Link
+                  href="/admin-portal"
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-gradient-to-b from-white to-[#f1f5f9] px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#1e3a5f] hover:from-[#f8fafc] hover:to-[#e8eef6] hover:text-[#1e3a5f]"
+                >
+                  Open Admin Portal
+                </Link>
+              </div>
+            ) : (
+              <WeightEntryFormSection
+                user={user}
+                form={effectiveForm}
+                fieldErrors={fieldErrors}
+                shifts={shifts}
+                workCenters={workCenters}
+                employees={employees}
+                qualityEmployees={qualityEmployees}
+                entriesCount={entries.length}
+                pendingReportingApprovalCount={pendingReportingApprovalCount}
+                selectedShift={selectedShift}
+                autoShiftCode={autoShiftCode}
+                autoShiftRangeLabel={autoShiftRangeLabel}
+                isShiftAutoSelected={Boolean(autoSelectedShift)}
+                selectedWorkCenter={selectedWorkCenter}
+                weightDifference={weightDifference}
+                toleranceKg={toleranceKg}
+                isLoading={isLoading}
+                isSavingEntry={isSavingEntry}
+                onFieldChange={updateField}
+                onFieldBlur={handleFieldBlur}
+                onSubmit={handleSubmit}
+              />
+            )}
 
             <WeightEntryGridSection
               gridEntries={entries}
+              toleranceKg={toleranceKg}
+              readOnly={isAdminReadOnly}
+              showAllEntries={isUserAdmin}
+              canSelectEntry={isEntryOwnedByCurrentUser}
               isLoading={isLoading}
               isSendingApproval={isSendingApproval}
               selectedEntryIdSet={selectedEntryIdSet}
@@ -567,6 +833,7 @@ export default function WeightEntriesPage() {
               isAllSelected={isAllSelected}
               selectableCount={visibleEntryIds.length}
               onToggleSelectAll={toggleSelectAll}
+              onToggleSelectVisible={toggleSelectVisible}
               onToggleEntrySelection={toggleEntrySelection}
               onSendForApproval={handleSendForApproval}
             />

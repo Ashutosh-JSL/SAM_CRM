@@ -1,18 +1,33 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import AlertBanner from '@/app/components/AlertBanner';
 import AppShell from '@/app/components/AppShell';
+import CustomSelect from '@/app/components/CustomSelect';
+import ExportExcelButton from '@/app/components/ExportExcelButton';
+import { DateRangePicker } from '@/app/components/date-range-picker';
 import StatusModal, {
   type StatusModalState,
 } from '@/app/components/StatusModal';
 import {
+  exportReportingApprovalExcel,
+  formatExcelDateRange,
+  resolveExcelFilterLabel,
+} from '@/app/lib/excelExport';
+import {
+  FILTER_ALL_VALUE,
   HIGH_VARIANCE_THRESHOLD_KG,
+  buildDistinctTextOptions,
   formatDecimal,
   formatEmployee,
   getApprovalStatusBadgeClass,
-  getSavedEntryDifferenceBadgeClass,
-  isEntryFlaggedForInstrumentation,
+  getEntryDifferenceBadgeClass,
+  matchesEntryDateRange,
+  matchesTextFilter,
+  normalizeDateRangeKeys,
+  resolveEntryToleranceKg,
+  splitEntryDateTime,
   type WeightEntryRecord,
 } from '@/app/lib/weightEntries';
 
@@ -104,12 +119,12 @@ function ReportingDecisionControls({
             ? `h-11 w-full rounded-lg border bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 ${
                 rowError
                   ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                  : 'border-slate-200 focus:border-[#113831]'
+                  : 'border-slate-200 focus:border-[#1e3a5f]'
               }`
             : `h-8 w-full rounded-md border bg-white px-2.5 text-xs text-slate-900 outline-none placeholder:text-slate-400 ${
                 rowError
                   ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                  : 'border-slate-200 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15'
+                  : 'border-slate-200 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
               }`
         }
       />
@@ -133,8 +148,8 @@ function ReportingDecisionControls({
           onClick={() => onDecision([entry.EntryID], 'Approved')}
           className={`${baseClass} ${
             status === 'Approved'
-              ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 opacity-75'
-              : 'bg-[#113831] text-white hover:bg-[#0c2924] disabled:bg-slate-300 disabled:text-slate-600'
+              ? 'border border-emerald-200 bg-gradient-to-b from-emerald-50 to-emerald-100/70 text-emerald-700 opacity-75'
+              : 'bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:from-[#1f3d63] hover:to-[#13263f] disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none'
           }`}
         >
           {submittingKey === approveKey
@@ -167,6 +182,9 @@ function ReportingDecisionControls({
 }
 
 export default function ReportingApprovalPage() {
+  const { data: session } = useSession();
+  const canAccessReportingApproval = Boolean(session?.user?.isReportingOfficer);
+
   const [entries, setEntries] = useState<WeightEntryRecord[]>([]);
   const [activeToleranceKg, setActiveToleranceKg] = useState<number>(
     HIGH_VARIANCE_THRESHOLD_KG,
@@ -174,6 +192,11 @@ export default function ReportingApprovalPage() {
   const [statusFilter, setStatusFilter] =
     useState<ReportingFilterStatus>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [startDate, setStartDate] = useState<Date | undefined>(undefined);
+  const [endDate, setEndDate] = useState<Date | undefined>(undefined);
+  const [shiftFilter, setShiftFilter] = useState(FILTER_ALL_VALUE);
+  const [workCenterFilter, setWorkCenterFilter] = useState(FILTER_ALL_VALUE);
+  const [functionFilter, setFunctionFilter] = useState(FILTER_ALL_VALUE);
   const [selectedEntryIds, setSelectedEntryIds] = useState<number[]>([]);
   const [remarkDrafts, setRemarkDrafts] = useState<Record<number, string>>({});
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
@@ -184,8 +207,25 @@ export default function ReportingApprovalPage() {
   const [message, setMessage] = useState('');
   const [modal, setModal] = useState<StatusModalState | null>(null);
 
-  const syncEntries = useCallback(async (signal?: AbortSignal) => {
-    try {
+  const applyEntriesData = useCallback((data: ReportingApprovalListResponse) => {
+    const nextEntries = data.entries ?? [];
+    setEntries(nextEntries);
+    if (
+      typeof data.toleranceKg === 'number' &&
+      Number.isFinite(data.toleranceKg) &&
+      data.toleranceKg > 0
+    ) {
+      setActiveToleranceKg(data.toleranceKg);
+    }
+
+    const validIds = new Set(nextEntries.map((item) => item.EntryID));
+    setSelectedEntryIds((current) =>
+      current.filter((entryId) => validIds.has(entryId)),
+    );
+  }, []);
+
+  const fetchReportingApprovalData = useCallback(
+    async (signal?: AbortSignal) => {
       const response = await fetch('/api/reporting-approval', { signal });
       const data = (await response.json()) as ReportingApprovalListResponse;
 
@@ -195,48 +235,72 @@ export default function ReportingApprovalPage() {
         );
       }
 
-      const nextEntries = data.entries ?? [];
-      setEntries(nextEntries);
-      if (
-        typeof data.toleranceKg === 'number' &&
-        Number.isFinite(data.toleranceKg) &&
-        data.toleranceKg > 0
-      ) {
-        setActiveToleranceKg(data.toleranceKg);
-      }
+      return data;
+    },
+    [],
+  );
 
-      const validIds = new Set(nextEntries.map((item) => item.EntryID));
-      setSelectedEntryIds((current) =>
-        current.filter((entryId) => validIds.has(entryId)),
-      );
+  const loadEntries = useCallback(async () => {
+    setIsLoading(true);
+    setError('');
+    try {
+      const data = await fetchReportingApprovalData();
+      applyEntriesData(data);
     } catch (loadError) {
-      if (loadError instanceof DOMException && loadError.name === 'AbortError') {
-        return;
-      }
-
       setError(
         loadError instanceof Error
           ? loadError.message
           : 'Unable to load reporting approval queue.',
       );
     } finally {
-      if (!signal?.aborted) {
-        setIsLoading(false);
-      }
+      setIsLoading(false);
     }
-  }, []);
-
-  const loadEntries = useCallback(async () => {
-    setIsLoading(true);
-    setError('');
-    await syncEntries();
-  }, [syncEntries]);
+  }, [applyEntriesData, fetchReportingApprovalData]);
 
   useEffect(() => {
+    if (!canAccessReportingApproval) {
+      return;
+    }
+
+    let cancelled = false;
     const controller = new AbortController();
-    void syncEntries(controller.signal);
-    return () => controller.abort();
-  }, [syncEntries]);
+
+    fetchReportingApprovalData(controller.signal)
+      .then((data) => {
+        if (!cancelled && !controller.signal.aborted) {
+          applyEntriesData(data);
+        }
+      })
+      .catch((loadError) => {
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          (loadError instanceof DOMException && loadError.name === 'AbortError')
+        ) {
+          return;
+        }
+
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : 'Unable to load reporting approval queue.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    applyEntriesData,
+    canAccessReportingApproval,
+    fetchReportingApprovalData,
+  ]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -262,12 +326,82 @@ export default function ReportingApprovalPage() {
     };
   }, [entries]);
 
+  const shiftOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        entries.map((entry) => entry.ShiftName),
+        'All shifts',
+      ),
+    [entries],
+  );
+
+  const workCenterOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        entries.map((entry) => entry.WorkCenterName),
+        'All work centers',
+      ),
+    [entries],
+  );
+
+  const functionOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        entries.map((entry) => entry.FunctionName),
+        'All functions',
+      ),
+    [entries],
+  );
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (searchQuery.trim()) count += 1;
+    if (startDate || endDate) count += 1;
+    if (shiftFilter) count += 1;
+    if (workCenterFilter) count += 1;
+    if (functionFilter) count += 1;
+    return count;
+  }, [
+    endDate,
+    functionFilter,
+    searchQuery,
+    shiftFilter,
+    startDate,
+    workCenterFilter,
+  ]);
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setStartDate(undefined);
+    setEndDate(undefined);
+    setShiftFilter(FILTER_ALL_VALUE);
+    setWorkCenterFilter(FILTER_ALL_VALUE);
+    setFunctionFilter(FILTER_ALL_VALUE);
+  };
+
   const filteredEntries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
+    const { startKey, endKey } = normalizeDateRangeKeys(startDate, endDate);
 
     return entries.filter((entry) => {
       const status = getNormalizedReportingStatus(entry);
       if (statusFilter !== 'All' && status !== statusFilter) {
+        return false;
+      }
+
+      if (!matchesEntryDateRange(entry.EntryDate, startKey, endKey)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(entry.ShiftName, shiftFilter)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(entry.WorkCenterName, workCenterFilter)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(entry.FunctionName, functionFilter)) {
         return false;
       }
 
@@ -280,6 +414,7 @@ export default function ReportingApprovalPage() {
         entry.EntryDate,
         entry.ShiftName,
         entry.WorkCenterName,
+        entry.FunctionName,
         entry.EnteredBy,
         entry.EnteredByName,
         entry.DepartmentName,
@@ -296,7 +431,16 @@ export default function ReportingApprovalPage() {
 
       return searchable.includes(query);
     });
-  }, [entries, searchQuery, statusFilter]);
+  }, [
+    endDate,
+    entries,
+    functionFilter,
+    searchQuery,
+    shiftFilter,
+    startDate,
+    statusFilter,
+    workCenterFilter,
+  ]);
 
   const filteredEntryIds = useMemo(
     () => filteredEntries.map((entry) => entry.EntryID),
@@ -476,11 +620,12 @@ export default function ReportingApprovalPage() {
 
   return (
     <AppShell pageTitle="Reporting Approval">
-      {(user) => (
-        <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
+      {(user) =>
+        user.isReportingOfficer ? (
+          <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
           <StatusModal modal={modal} onClose={closeModal} />
 
-          <div className="mb-6 flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="mb-6 flex flex-col gap-4 border-b border-[#dce2ea] pb-5 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <h2 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
                 Reporting Approval Queue
@@ -491,12 +636,12 @@ export default function ReportingApprovalPage() {
               </p>
             </div>
 
-            <div className="grid w-full grid-cols-2 divide-x divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-xs sm:w-auto sm:grid-cols-4 sm:divide-y-0">
+            <div className="grid w-full grid-cols-2 divide-x divide-y divide-[#dce2ea] rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] shadow-xs sm:w-auto sm:grid-cols-4 sm:divide-y-0">
               <div className="px-4 py-2.5">
                 <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                   Pending
                 </p>
-                <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#c27803]">
+                <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-amber-700">
                   {counts.pending}
                 </p>
               </div>
@@ -504,7 +649,7 @@ export default function ReportingApprovalPage() {
                 <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                   Approved
                 </p>
-                <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#113831]">
+                <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#1e3a5f]">
                   {counts.approved}
                 </p>
               </div>
@@ -530,8 +675,8 @@ export default function ReportingApprovalPage() {
           <AlertBanner tone="error" message={error} />
           <AlertBanner tone="success" message={message} />
 
-          <section className="w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+          <section className="w-full overflow-hidden rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#fafcfe] shadow-xs">
+            <div className="flex flex-col gap-3 border-b border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
               <div
                 role="tablist"
                 aria-label="Filter reporting entries by status"
@@ -546,10 +691,10 @@ export default function ReportingApprovalPage() {
                       role="tab"
                       aria-selected={isActive}
                       onClick={() => setStatusFilter(tab.key)}
-                      className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors sm:min-h-[36px] ${
+                      className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-all sm:min-h-[36px] ${
                         isActive
-                          ? 'border-[#113831] bg-[#113831] text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          ? 'border-[#1e3a5f] bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                          : 'border-slate-200 bg-gradient-to-b from-white to-slate-50 text-slate-700 hover:from-slate-50 hover:to-slate-100'
                       }`}
                     >
                       <span>{tab.label}</span>
@@ -567,33 +712,6 @@ export default function ReportingApprovalPage() {
                 })}
               </div>
 
-              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                <div className="relative min-w-0 sm:w-64">
-                  <label htmlFor="reporting-search" className="sr-only">
-                    Search reporting entries
-                  </label>
-                  <input
-                    id="reporting-search"
-                    type="search"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Search entry #, employee, shift..."
-                    className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:text-xs"
-                  />
-                </div>
-
-                {filteredEntryIds.length > 0 ? (
-                  <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 md:hidden">
-                    <input
-                      type="checkbox"
-                      checked={isAllVisibleSelected}
-                      onChange={toggleSelectAllVisible}
-                      className="h-4 w-4 rounded border-slate-300"
-                    />
-                    Select All Visible
-                  </label>
-                ) : null}
-
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="reporting-batch-remark" className="sr-only">
                     Batch remark for selected entries
@@ -605,9 +723,9 @@ export default function ReportingApprovalPage() {
                     value={batchRemark}
                     onChange={(event) => setBatchRemark(event.target.value)}
                     placeholder="Batch remark (required to reject)"
-                    className="h-11 min-w-44 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:flex-none sm:text-xs"
+                    className="h-11 min-w-44 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:flex-none sm:text-xs"
                   />
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700">
+                  <span className="rounded-md border border-slate-200 bg-[#f0f3f7] px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700">
                     Selected: {visibleSelectedIds.length}
                   </span>
                   <button
@@ -619,7 +737,7 @@ export default function ReportingApprovalPage() {
                     onClick={() =>
                       void handleDecision(visibleSelectedIds, 'Approved')
                     }
-                    className="h-11 flex-1 cursor-pointer rounded-lg bg-[#113831] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#0c2924] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-9 sm:flex-none"
+                    className="h-11 flex-1 cursor-pointer rounded-lg bg-gradient-to-b from-[#254773] to-[#193252] px-3.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all hover:from-[#1f3d63] hover:to-[#13263f] disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:h-9 sm:flex-none"
                   >
                     {submittingKey === 'batch-Approved'
                       ? 'Approving...'
@@ -650,7 +768,177 @@ export default function ReportingApprovalPage() {
                   </button>
                 </div>
               </div>
-            </div>
+
+              {/* Search, Date Range, Shift, Work Center & Function Filter Toolbar */}
+              <div className="space-y-2.5 border-b border-[#dce2ea] bg-gradient-to-b from-[#f6f8fc] to-[#eef2f7] px-4 py-3 sm:px-5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(200px,1.2fr)_minmax(190px,1fr)_minmax(145px,0.75fr)_minmax(170px,0.85fr)_minmax(170px,0.85fr)]">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="reporting-search"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Search
+                    </label>
+                    <input
+                      id="reporting-search"
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder="Search entry #, employee, shift..."
+                      className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reporting-date-range"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Date Range
+                    </label>
+                    <DateRangePicker
+                      id="reporting-date-range"
+                      startDate={startDate}
+                      endDate={endDate}
+                      onRangeChange={(nextStart, nextEnd) => {
+                        setStartDate(nextStart);
+                        setEndDate(nextEnd);
+                      }}
+                      placeholder="All dates"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reporting-shift-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Shift
+                    </label>
+                    <CustomSelect
+                      id="reporting-shift-filter"
+                      ariaLabel="Filter reporting entries by shift"
+                      options={shiftOptions}
+                      value={shiftFilter}
+                      onChange={setShiftFilter}
+                      placeholder="All shifts"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reporting-work-center-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Work Center
+                    </label>
+                    <CustomSelect
+                      id="reporting-work-center-filter"
+                      ariaLabel="Filter reporting entries by work center"
+                      options={workCenterOptions}
+                      value={workCenterFilter}
+                      onChange={setWorkCenterFilter}
+                      placeholder="All work centers"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reporting-function-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Function
+                    </label>
+                    <CustomSelect
+                      id="reporting-function-filter"
+                      ariaLabel="Filter reporting entries by function"
+                      options={functionOptions}
+                      value={functionFilter}
+                      onChange={setFunctionFilter}
+                      placeholder="All functions"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                    <span>
+                      Showing{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {filteredEntries.length}
+                      </span>{' '}
+                      of{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {entries.length}
+                      </span>
+                    </span>
+                    {filteredEntryIds.length > 0 ? (
+                      <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 md:hidden">
+                        <input
+                          type="checkbox"
+                          checked={isAllVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          className="h-4 w-4 rounded border-slate-300"
+                        />
+                        Select All Visible
+                      </label>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeFilterCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={clearAllFilters}
+                        className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
+                      >
+                        Clear filters ({activeFilterCount})
+                      </button>
+                    ) : null}
+                    <ExportExcelButton
+                      count={filteredEntries.length}
+                      onClick={() =>
+                        exportReportingApprovalExcel(filteredEntries, {
+                          totalCount: entries.length,
+                          toleranceKg: activeToleranceKg,
+                          filters: [
+                            {
+                              label: 'Status',
+                              value:
+                                statusFilter !== 'All' ? statusFilter : '',
+                            },
+                            {
+                              label: 'Date Range',
+                              value: formatExcelDateRange(startDate, endDate),
+                            },
+                            {
+                              label: 'Shift',
+                              value: resolveExcelFilterLabel(
+                                shiftOptions,
+                                shiftFilter,
+                              ),
+                            },
+                            {
+                              label: 'Work Center',
+                              value: resolveExcelFilterLabel(
+                                workCenterOptions,
+                                workCenterFilter,
+                              ),
+                            },
+                            {
+                              label: 'Function',
+                              value: resolveExcelFilterLabel(
+                                functionOptions,
+                                functionFilter,
+                              ),
+                            },
+                            { label: 'Search', value: searchQuery.trim() },
+                          ],
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
 
             {/* Mobile Card View */}
             <div className="divide-y divide-slate-200 md:hidden">
@@ -668,7 +956,11 @@ export default function ReportingApprovalPage() {
                   const instrumentationStatus = getNormalizedTrackStatus(
                     entry.InstrumentationStatus,
                   );
-                  const highVariance = isEntryFlaggedForInstrumentation(entry);
+                  const entryToleranceKg = resolveEntryToleranceKg(
+                    entry,
+                    activeToleranceKg,
+                  );
+                  const entryDateTime = splitEntryDateTime(entry.EntryDate);
 
                   return (
                     <article key={entry.EntryID} className="space-y-3 p-4">
@@ -683,7 +975,10 @@ export default function ReportingApprovalPage() {
                           />
                           <div>
                             <p className="font-mono text-xs font-semibold text-slate-900">
-                              #{entry.EntryID} · {entry.EntryDate ?? '-'}
+                              #{entry.EntryID} · {entryDateTime.date}
+                            </p>
+                            <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                              Time: {entryDateTime.time}
                             </p>
                             <p className="text-xs text-slate-600">
                               Shift {entry.ShiftName ?? '-'} ·{' '}
@@ -700,7 +995,7 @@ export default function ReportingApprovalPage() {
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+                      <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-[#f4f6f9]/80 p-2.5 sm:grid-cols-4">
                         <div>
                           <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
                             Standard
@@ -719,17 +1014,21 @@ export default function ReportingApprovalPage() {
                         </div>
                         <div>
                           <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                            Tolerance
+                          </p>
+                          <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-700">
+                            ±{formatDecimal(entryToleranceKg)} kg
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
                             Difference
                           </p>
                           <span
-                            title={
-                              highVariance
-                                ? `Flagged for instrumentation review (±${formatDecimal(activeToleranceKg)} kg threshold).`
-                                : undefined
-                            }
-                            className={`mt-0.5 inline-flex rounded px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getSavedEntryDifferenceBadgeClass(
-                              entry.WeightDifference,
-                              highVariance,
+                            title={`Compared against ±${formatDecimal(entryToleranceKg)} kg tolerance.`}
+                            className={`mt-0.5 inline-flex rounded px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getEntryDifferenceBadgeClass(
+                              entry,
+                              activeToleranceKg,
                             )}`}
                           >
                             {formatDecimal(entry.WeightDifference)}
@@ -837,7 +1136,7 @@ export default function ReportingApprovalPage() {
             {/* Desktop Table View */}
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[1440px] border-collapse text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-medium uppercase tracking-wider text-slate-600">
+                <thead className="border-b border-[#dce2ea] bg-gradient-to-b from-[#f5f7fb] to-[#ecf0f6] text-[11px] font-medium uppercase tracking-wider text-slate-600">
                   <tr>
                     <th scope="col" className="w-12 px-4 py-3">
                       <input
@@ -856,6 +1155,9 @@ export default function ReportingApprovalPage() {
                       Date
                     </th>
                     <th scope="col" className="px-4 py-3">
+                      Time
+                    </th>
+                    <th scope="col" className="px-4 py-3">
                       Shift / Work Center
                     </th>
                     <th scope="col" className="px-4 py-3 text-right">
@@ -863,6 +1165,9 @@ export default function ReportingApprovalPage() {
                     </th>
                     <th scope="col" className="px-4 py-3 text-right">
                       Observed
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-right">
+                      Tolerance
                     </th>
                     <th scope="col" className="px-4 py-3 text-right">
                       Difference
@@ -891,7 +1196,7 @@ export default function ReportingApprovalPage() {
                   {isLoading && entries.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={13}
+                        colSpan={15}
                         className="px-4 py-8 text-center text-sm text-slate-500"
                       >
                         Loading reporting approval queue...
@@ -907,13 +1212,16 @@ export default function ReportingApprovalPage() {
                       const instrumentationStatus = getNormalizedTrackStatus(
                         entry.InstrumentationStatus,
                       );
-                      const highVariance =
-                        isEntryFlaggedForInstrumentation(entry);
+                      const entryToleranceKg = resolveEntryToleranceKg(
+                        entry,
+                        activeToleranceKg,
+                      );
+                      const entryDateTime = splitEntryDateTime(entry.EntryDate);
 
                       return (
                         <tr
                           key={entry.EntryID}
-                          className="align-top transition-colors duration-150 hover:bg-slate-50/75"
+                          className="align-top transition-colors duration-150 hover:bg-[#f4f6f9]/70"
                         >
                           <td className="px-4 py-3">
                             <input
@@ -929,8 +1237,11 @@ export default function ReportingApprovalPage() {
                           <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums text-slate-900">
                             #{entry.EntryID}
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">
-                            {entry.EntryDate ?? '-'}
+                          <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap text-slate-700">
+                            {entryDateTime.date}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap text-slate-700">
+                            {entryDateTime.time}
                           </td>
                           <td className="px-4 py-3 text-xs text-slate-700">
                             <div className="font-medium text-slate-900">
@@ -946,16 +1257,15 @@ export default function ReportingApprovalPage() {
                           <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
                             {formatDecimal(entry.ActualWeight)}
                           </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-600">
+                            ±{formatDecimal(entryToleranceKg)} kg
+                          </td>
                           <td className="px-4 py-3 text-right">
                             <span
-                              title={
-                                highVariance
-                                  ? `Flagged for instrumentation review (±${formatDecimal(activeToleranceKg)} kg threshold).`
-                                  : undefined
-                              }
-                              className={`inline-flex min-w-18 justify-end rounded-md px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getSavedEntryDifferenceBadgeClass(
-                                entry.WeightDifference,
-                                highVariance,
+                              title={`Compared against ±${formatDecimal(entryToleranceKg)} kg tolerance.`}
+                              className={`inline-flex min-w-18 justify-end rounded-md px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getEntryDifferenceBadgeClass(
+                                entry,
+                                activeToleranceKg,
                               )}`}
                             >
                               {formatDecimal(entry.WeightDifference)}
@@ -1067,7 +1377,7 @@ export default function ReportingApprovalPage() {
                   ) : (
                     <tr>
                       <td
-                        colSpan={13}
+                        colSpan={15}
                         className="px-4 py-8 text-center text-sm text-slate-500"
                       >
                         {entries.length === 0
@@ -1083,7 +1393,18 @@ export default function ReportingApprovalPage() {
             </div>
           </section>
         </section>
-      )}
+        ) : (
+          <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm font-medium text-red-800"
+            >
+              Reporting Approval access is limited to users assigned as a
+              reporting officer in the Admin Portal.
+            </div>
+          </section>
+        )
+      }
     </AppShell>
   );
 }

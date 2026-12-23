@@ -286,10 +286,10 @@ export default function EmployeeRegistryPanel({
   return (
     <div className="grid gap-6 xl:grid-cols-[440px_minmax(0,1fr)] xl:items-start">
       {/* Left Rail — Darwin HRIS Lookup & Employee Composer */}
-      <section className="rounded-2xl border border-[var(--ml-rule)] bg-[var(--ml-surface)] p-5 shadow-xs sm:p-6">
+      <section className="rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-br from-white via-white to-[#f5f8fc] p-5 shadow-xs sm:p-6">
         <div className="border-b border-[var(--ml-rule)] pb-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="master-mono rounded-sm border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ml-pine)]">
+            <span className="master-mono rounded-sm border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1e3a5f]">
               01 // Darwin HRIS Sync
             </span>
             <span className="master-mono text-[11px] text-[var(--ml-ink-muted)]">
@@ -381,7 +381,7 @@ export default function EmployeeRegistryPanel({
                 className={`master-mono h-11 min-w-0 flex-1 rounded-xl border bg-white px-3.5 text-base font-medium text-[var(--ml-ink)] outline-none transition-colors duration-150 sm:h-10 sm:text-sm ${
                   fieldErrors.employeeId
                     ? 'border-red-400 focus:border-red-600 focus:ring-2 focus:ring-red-100'
-                    : 'border-[var(--ml-rule)] focus:border-[var(--ml-pine)] focus:ring-2 focus:ring-[#113831]/15'
+                    : 'border-[var(--ml-rule)] focus:border-[var(--ml-navy)] focus:ring-2 focus:ring-[#1e3a5f]/15'
                 }`}
                 placeholder="90012026"
               />
@@ -393,7 +393,7 @@ export default function EmployeeRegistryPanel({
                   lookupStatus === 'loading'
                 }
                 onClick={() => void runDarwinLookup(employeeId, true)}
-                className="h-11 shrink-0 cursor-pointer rounded-xl border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-3.5 text-xs font-semibold text-[var(--ml-pine)] transition-colors hover:border-[var(--ml-pine)] hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 sm:h-10"
+                className="h-11 shrink-0 cursor-pointer rounded-xl border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-3.5 text-xs font-semibold text-[#1e3a5f] transition-colors hover:border-[#1e3a5f] hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 sm:h-10"
               >
                 {lookupStatus === 'loading' ? 'Fetching...' : 'Lookup'}
               </button>
@@ -411,10 +411,10 @@ export default function EmployeeRegistryPanel({
             className={`rounded-xl border p-4 transition-colors ${
               lookupStatus === 'found'
                 ? isDuplicateEmployee
-                  ? 'border-amber-300 bg-[var(--ml-amber-soft)]'
-                  : 'border-emerald-200 bg-[var(--ml-verified-soft)]'
+                  ? 'border-amber-300 bg-amber-50'
+                  : 'border-emerald-200 bg-emerald-50/75'
                 : lookupStatus === 'not-found'
-                  ? 'border-red-200 bg-[var(--ml-danger-soft)]'
+                  ? 'border-red-200 bg-red-50/75'
                   : 'border-dashed border-[var(--ml-rule-strong)] bg-[var(--ml-paper-soft)]'
             }`}
           >
@@ -423,9 +423,9 @@ export default function EmployeeRegistryPanel({
                 Darwin Employee Dossier
               </span>
               {lookupStatus === 'loading' ? (
-                <span className="master-mono inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ml-pine)]">
+                <span className="master-mono inline-flex items-center gap-1.5 text-[11px] font-medium text-[#1e3a5f]">
                   <span
-                    className="h-2 w-2 animate-pulse rounded-full bg-[var(--ml-amber)]"
+                    className="h-2 w-2 animate-pulse rounded-full bg-[#2d5a8c]"
                     aria-hidden="true"
                   />
                   Fetching from Darwin...
@@ -466,7 +466,7 @@ export default function EmployeeRegistryPanel({
                       type="text"
                       readOnly
                       value={darwinProfile.EmployeeName ?? ''}
-                      className="mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/85 px-2.5 text-sm font-semibold text-[var(--ml-ink)] outline-none"
+                      className="mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/90 px-2.5 text-sm font-semibold text-slate-900 outline-none"
                     />
                   </div>
 
@@ -482,7 +482,7 @@ export default function EmployeeRegistryPanel({
                       type="text"
                       readOnly
                       value={darwinProfile.Designation ?? 'Not specified'}
-                      className="mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/85 px-2.5 text-xs font-medium text-[var(--ml-ink)] outline-none"
+                      className="mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/90 px-2.5 text-xs font-medium text-slate-900 outline-none"
                     />
                   </div>
 
@@ -498,7 +498,7 @@ export default function EmployeeRegistryPanel({
                       type="text"
                       readOnly
                       value={darwinProfile.Department ?? 'Not specified'}
-                      className="mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/85 px-2.5 text-xs font-medium text-[var(--ml-ink)] outline-none"
+                      className="mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/90 px-2.5 text-xs font-medium text-slate-900 outline-none"
                     />
                   </div>
 
@@ -514,7 +514,7 @@ export default function EmployeeRegistryPanel({
                       type="text"
                       readOnly
                       value={darwinProfile.Email ?? 'Not available'}
-                      className="master-mono mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/85 px-2.5 text-xs text-[var(--ml-ink)] outline-none"
+                      className="master-mono mt-1 h-9 w-full rounded-lg border border-black/10 bg-white/90 px-2.5 text-xs text-slate-900 outline-none"
                     />
                   </div>
                 </div>
@@ -527,7 +527,7 @@ export default function EmployeeRegistryPanel({
                     {darwinProfile.SamRoles.map((role) => (
                       <span
                         key={role}
-                        className="master-mono rounded-md border border-[var(--ml-pine-border)] bg-[var(--ml-pine-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ml-pine)]"
+                        className="master-mono rounded-md border border-[#1e3a5f]/25 bg-[#1e3a5f]/8 px-2 py-0.5 text-[11px] font-semibold text-[#1e3a5f]"
                       >
                         {role}
                       </span>
@@ -610,7 +610,7 @@ export default function EmployeeRegistryPanel({
               className={`h-11 w-full rounded-xl border bg-white px-3.5 text-base uppercase text-[var(--ml-ink)] outline-none transition-colors duration-150 placeholder:normal-case sm:h-10 sm:text-sm ${
                 fieldErrors.employeeRole
                   ? 'border-red-400 focus:border-red-600 focus:ring-2 focus:ring-red-100'
-                  : 'border-[var(--ml-rule)] focus:border-[var(--ml-pine)] focus:ring-2 focus:ring-[#113831]/15'
+                  : 'border-[var(--ml-rule)] focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
               }`}
               placeholder="Auto-filled from Darwin / SAM Auth"
             />
@@ -630,7 +630,7 @@ export default function EmployeeRegistryPanel({
               isDuplicateEmployee
             }
             aria-busy={isSaving}
-            className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[var(--ml-pine)] px-4 text-xs font-semibold tracking-wide text-white transition-colors duration-150 hover:bg-[var(--ml-pine-deep)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-10"
+            className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-gradient-to-b from-[#254773] to-[#193252] px-4 text-xs font-semibold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-150 hover:from-[#1f3d63] hover:to-[#13263f] disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:h-10"
           >
             {isSaving ? 'Registering Employee...' : 'Register Employee'}
           </button>
@@ -638,14 +638,14 @@ export default function EmployeeRegistryPanel({
       </section>
 
       {/* Right Rail — Darwin-Enriched Employee Directory */}
-      <section className="min-w-0 overflow-hidden rounded-2xl border border-[var(--ml-rule)] bg-[var(--ml-surface)] shadow-xs">
-        <div className="flex flex-col gap-3 border-b border-[var(--ml-rule)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="min-w-0 overflow-hidden rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-b from-white to-[#fafcfe] shadow-xs">
+        <div className="flex flex-col gap-3 border-b border-[var(--ml-rule)] bg-gradient-to-b from-white to-[#f6f8fc] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="master-display text-base font-semibold text-[var(--ml-ink)]">
                 Sign-Off Employee Directory
               </h3>
-              <span className="master-mono rounded-md border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--ml-pine)]">
+              <span className="master-mono rounded-md border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1e3a5f]">
                 {filteredEmployees.length}
                 {searchQuery.trim() ? ` / ${employees.length}` : ''}
               </span>
@@ -666,7 +666,7 @@ export default function EmployeeRegistryPanel({
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search ID, name, dept..."
-              className="h-10 w-full rounded-xl border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-3 text-sm text-[var(--ml-ink)] outline-none transition-colors placeholder:text-[var(--ml-ink-subtle)] focus:border-[var(--ml-pine)] focus:bg-white focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:text-xs"
+              className="h-10 w-full rounded-xl border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-3 text-sm text-[var(--ml-ink)] outline-none transition-colors placeholder:text-[var(--ml-ink-subtle)] focus:border-[#1e3a5f] focus:bg-white focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:text-xs"
             />
           </div>
         </div>
@@ -682,7 +682,7 @@ export default function EmployeeRegistryPanel({
               <article key={employee.EmployeeID} className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="master-mono text-xs font-semibold text-[var(--ml-pine)]">
+                    <p className="master-mono text-xs font-semibold text-[#1e3a5f]">
                       {employee.EmployeeID}
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-[var(--ml-ink)]">
@@ -727,7 +727,7 @@ export default function EmployeeRegistryPanel({
                           maxLength: 50,
                         })
                       }
-                      className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--ml-rule)] bg-white px-3 text-xs font-semibold text-[var(--ml-ink)] transition-colors hover:border-[var(--ml-pine)] hover:text-[var(--ml-pine)]"
+                      className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--ml-rule)] bg-white px-3 text-xs font-semibold text-[var(--ml-ink)] transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
                     >
                       Edit Role
                     </button>
@@ -761,7 +761,7 @@ export default function EmployeeRegistryPanel({
         {/* Desktop Ledger Table */}
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-            <thead className="master-mono border-b border-[var(--ml-rule)] bg-[var(--ml-paper)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ml-ink-muted)]">
+            <thead className="master-mono border-b border-[var(--ml-rule)] bg-gradient-to-b from-[#f5f7fb] to-[#ecf0f6] text-[11px] font-semibold uppercase tracking-wider text-[var(--ml-ink-muted)]">
               <tr>
                 <th scope="col" className="px-5 py-3">
                   Employee ID
@@ -801,7 +801,7 @@ export default function EmployeeRegistryPanel({
                     key={employee.EmployeeID}
                     className="transition-colors duration-150 hover:bg-[var(--ml-paper-soft)]"
                   >
-                    <td className="master-mono px-5 py-3.5 text-xs font-semibold text-[var(--ml-pine)]">
+                    <td className="master-mono px-5 py-3.5 text-xs font-semibold text-[#1e3a5f]">
                       {employee.EmployeeID}
                     </td>
                     <td className="px-5 py-3.5 text-sm font-medium text-[var(--ml-ink)]">
@@ -833,7 +833,7 @@ export default function EmployeeRegistryPanel({
                                 maxLength: 50,
                               })
                             }
-                            className="h-8 cursor-pointer rounded-lg border border-[var(--ml-rule)] bg-white px-2.5 text-xs font-medium text-[var(--ml-ink)] transition-colors hover:border-[var(--ml-pine)] hover:text-[var(--ml-pine)]"
+                            className="h-8 cursor-pointer rounded-lg border border-[var(--ml-rule)] bg-white px-2.5 text-xs font-medium text-[var(--ml-ink)] transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
                           >
                             Edit Role
                           </button>

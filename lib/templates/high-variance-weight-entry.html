@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="x-apple-disable-message-reformatting">
+  <title>Weight Variance Alert</title>
+  <style>
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      -webkit-text-size-adjust: 100%;
+      -ms-text-size-adjust: 100%;
+    }
+    table {
+      border-collapse: collapse !important;
+      mso-table-lspace: 0pt;
+      mso-table-rspace: 0pt;
+    }
+    @media only screen and (max-width: 600px) {
+      .email-wrap {
+        padding: 20px 16px !important;
+      }
+      .hero-title {
+        font-size: 22px !important;
+      }
+      .metric-val {
+        font-size: 22px !important;
+      }
+      .stack-col {
+        display: block !important;
+        width: 100% !important;
+        padding: 0 0 16px 0 !important;
+      }
+      .stack-col-last {
+        display: block !important;
+        width: 100% !important;
+        padding: 0 !important;
+      }
+      .masthead-right {
+        text-align: left !important;
+        padding-top: 4px !important;
+      }
+      .detail-label {
+        display: block !important;
+        width: 100% !important;
+        padding: 8px 0 2px 0 !important;
+        font-size: 11px !important;
+        text-transform: uppercase !important;
+        letter-spacing: 0.06em !important;
+      }
+      .detail-value {
+        display: block !important;
+        width: 100% !important;
+        padding: 0 0 6px 0 !important;
+      }
+    }
+  </style>
+</head>
+<body style="margin: 0; padding: 0; width: 100%; font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.55; color: #0f172a; text-align: left;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; margin: 0; border-collapse: collapse; text-align: left;">
+    <tr>
+      <td class="email-wrap" style="padding: 28px 24px; vertical-align: top;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; margin: 0; border-collapse: collapse; text-align: left;">
+
+          <!-- Masthead -->
+          <tr>
+            <td style="padding: 0 0 28px 0;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td class="stack-col" style="padding: 0; width: 60%; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #0f172a; vertical-align: middle;">
+                    <span style="color: #b91c1c;">&#9632;</span>&nbsp;&nbsp;Jindal Stainless
+                  </td>
+                  <td class="stack-col-last masthead-right" style="padding: 0; width: 40%; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #475569; text-align: right; font-family: Consolas, 'Courier New', monospace; vertical-align: middle;">
+                    SAM &nbsp;&middot;&nbsp; ENTRY #{entryId}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Hero Title -->
+          <tr>
+            <td style="padding: 0 0 28px 0;">
+              <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #b91c1c; margin-bottom: 8px; word-wrap: break-word; overflow-wrap: break-word;">
+                Action Required &nbsp;&middot;&nbsp; <span style="color: #475569; font-family: Consolas, 'Courier New', monospace; font-weight: 600;">{entryDate} {entryTime}</span>
+              </div>
+              <h1 class="hero-title" style="margin: 0 0 10px 0; font-size: 26px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; color: #0f172a;">
+                Weight Variance Alert
+              </h1>
+              <p style="margin: 0; max-width: 68ch; font-size: 14px; color: #334155; line-height: 1.6;">
+                Entry <strong style="color: #0f172a;">#{entryId}</strong> recorded a weight deviation beyond the permitted tolerance of <strong style="color: #0f172a;">&plusmn;{toleranceKg} kg</strong> and requires review.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Metric Strip -->
+          <tr>
+            <td style="padding: 0 0 32px 0;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td class="stack-col" style="padding: 0 20px 0 0; width: 33.33%; vertical-align: top;">
+                    <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #475569; margin-bottom: 6px;">Standard</div>
+                    <div class="metric-val" style="font-size: 26px; font-weight: 700; color: #0f172a; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;">
+                      {standardWeight}<span style="font-size: 13px; font-weight: 500; color: #475569;"> kg</span>
+                    </div>
+                  </td>
+                  <td class="stack-col" style="padding: 0 20px 0 0; width: 33.33%; vertical-align: top;">
+                    <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #475569; margin-bottom: 6px;">Observed</div>
+                    <div class="metric-val" style="font-size: 26px; font-weight: 700; color: #0f172a; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;">
+                      {actualWeight}<span style="font-size: 13px; font-weight: 500; color: #475569;"> kg</span>
+                    </div>
+                  </td>
+                  <td class="stack-col-last" style="padding: 0; width: 33.33%; vertical-align: top;">
+                    <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #b91c1c; margin-bottom: 6px;">Variance</div>
+                    <div class="metric-val" style="font-size: 26px; font-weight: 800; color: #b91c1c; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;">
+                      {weightDifference}<span style="font-size: 13px; font-weight: 600;"> kg</span>
+                    </div>
+                    <div style="font-size: 11px; color: #475569; margin-top: 4px; font-family: Consolas, 'Courier New', monospace;">LIMIT &plusmn;{toleranceKg} KG</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Section 01: Entry Details -->
+          <tr>
+            <td style="padding: 0 0 28px 0;">
+              <div style="padding: 0 0 10px 0; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #0f172a;">
+                <span style="color: #0f6255; font-family: Consolas, 'Courier New', monospace; margin-right: 8px;">01</span>Entry Details
+              </div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td class="detail-label" style="padding: 5px 16px 5px 0; font-size: 13px; color: #475569; width: 190px; vertical-align: top;">Shift / Work Center</td>
+                  <td class="detail-value" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word;">{shiftName} &nbsp;&middot;&nbsp; {workCenterName}</td>
+                </tr>
+                <tr>
+                  <td class="detail-label" style="padding: 5px 16px 5px 0; font-size: 13px; color: #475569; width: 190px; vertical-align: top;">Entered By</td>
+                  <td class="detail-value" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word;">{enteredBy}</td>
+                </tr>
+                <tr>
+                  <td class="detail-label" style="padding: 5px 16px 5px 0; font-size: 13px; color: #475569; width: 190px; vertical-align: top;">Reporting Officer</td>
+                  <td class="detail-value" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word;">{reportingOfficer}</td>
+                </tr>
+                <tr>
+                  <td class="detail-label" style="padding: 5px 16px 5px 0; font-size: 13px; color: #475569; width: 190px; vertical-align: top;">Quality Sign By</td>
+                  <td class="detail-value" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word;">{qualitySignBy}</td>
+                </tr>
+                <tr>
+                  <td class="detail-label" style="padding: 5px 16px 5px 0; font-size: 13px; color: #475569; width: 190px; vertical-align: top;">Remark</td>
+                  <td class="detail-value" style="padding: 5px 0; font-size: 13px; color: #0f172a; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word;">{remark}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Section 02: Required Actions -->
+          <tr>
+            <td style="padding: 0 0 32px 0;">
+              <div style="padding: 0 0 12px 0; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #0f172a;">
+                <span style="color: #0f6255; font-family: Consolas, 'Courier New', monospace; margin-right: 8px;">02</span>Required Actions
+              </div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td class="stack-col" style="padding: 0 28px 0 0; width: 50%; vertical-align: top;">
+                    <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #0f6255; font-family: Consolas, 'Courier New', monospace; margin-bottom: 5px;">01 &nbsp;&middot;&nbsp; Reporting Officer</div>
+                    <div style="font-size: 13px; color: #334155; line-height: 1.55;">
+                      Review and approve or reject this entry in the <strong style="color: #0f172a;">Reporting Approval</strong> queue.
+                    </div>
+                  </td>
+                  <td class="stack-col-last" style="padding: 0; width: 50%; vertical-align: top;">
+                    <div style="font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #0f172a; font-family: Consolas, 'Courier New', monospace; margin-bottom: 5px;">02 &nbsp;&middot;&nbsp; Instrumentation Team</div>
+                    <div style="font-size: 13px; color: #334155; line-height: 1.55;">
+                      Inspect the weighing equipment and mark as rectified in the <strong style="color: #0f172a;">Instrumentation</strong> queue.
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Sign-off -->
+          <tr>
+            <td style="padding: 0 0 24px 0; font-size: 13px; color: #334155; line-height: 1.6;">
+              Regards,<br>
+              <strong style="color: #0f172a; font-size: 14px; font-weight: 700;">Shift Accountability Management System</strong><br>
+              <span style="color: #475569; font-size: 12px;">Jindal Stainless Limited</span>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding: 0; font-size: 11px; color: #475569; font-family: Consolas, 'Courier New', monospace; letter-spacing: 0.04em; word-wrap: break-word; overflow-wrap: break-word;">
+              AUTO-GENERATED NOTICE &nbsp;&middot;&nbsp; DO NOT REPLY &nbsp;&middot;&nbsp; &copy; {year} JINDAL STAINLESS
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

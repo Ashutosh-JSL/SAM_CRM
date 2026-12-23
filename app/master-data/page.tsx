@@ -72,56 +72,84 @@ export default function MasterDataPage() {
   const [masterMessage, setMasterMessage] = useState('');
   const [masterError, setMasterError] = useState('');
 
-  const syncMasters = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const response = await fetch('/api/master-data', { signal });
-      const data = (await response.json()) as MasterDataResponse;
+  const applyMastersData = useCallback((data: MasterDataResponse) => {
+    setFunctions(data.functions ?? []);
+    setShifts(data.shifts ?? []);
+    setWorkCenters(data.workCenters ?? []);
+    setEmployees(data.employees ?? []);
 
-      if (!response.ok) {
-        throw new Error(data.message ?? 'Unable to load master data.');
-      }
+    const nextTolerance =
+      typeof data.toleranceKg === 'number' &&
+      Number.isFinite(data.toleranceKg) &&
+      data.toleranceKg > 0
+        ? data.toleranceKg
+        : HIGH_VARIANCE_THRESHOLD_KG;
+    setToleranceKg(nextTolerance);
+    setToleranceInput(nextTolerance.toFixed(2));
+    setToleranceUpdatedBy(data.toleranceUpdatedBy ?? null);
+    setToleranceUpdatedAt(data.toleranceUpdatedAt ?? null);
+  }, []);
 
-      setFunctions(data.functions ?? []);
-      setShifts(data.shifts ?? []);
-      setWorkCenters(data.workCenters ?? []);
-      setEmployees(data.employees ?? []);
+  const fetchMasterData = useCallback(async (signal?: AbortSignal) => {
+    const response = await fetch('/api/master-data', { signal });
+    const data = (await response.json()) as MasterDataResponse;
 
-      const nextTolerance =
-        typeof data.toleranceKg === 'number' &&
-        Number.isFinite(data.toleranceKg) &&
-        data.toleranceKg > 0
-          ? data.toleranceKg
-          : HIGH_VARIANCE_THRESHOLD_KG;
-      setToleranceKg(nextTolerance);
-      setToleranceInput(nextTolerance.toFixed(2));
-      setToleranceUpdatedBy(data.toleranceUpdatedBy ?? null);
-      setToleranceUpdatedAt(data.toleranceUpdatedAt ?? null);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        return;
-      }
-
-      setMasterError(
-        error instanceof Error ? error.message : 'Unable to load master data.',
-      );
-    } finally {
-      if (!signal?.aborted) {
-        setIsLoadingMasters(false);
-      }
+    if (!response.ok) {
+      throw new Error(data.message ?? 'Unable to load master data.');
     }
+
+    return data;
   }, []);
 
   const loadMasters = useCallback(async () => {
     setIsLoadingMasters(true);
     setMasterError('');
-    await syncMasters();
-  }, [syncMasters]);
+    try {
+      const data = await fetchMasterData();
+      applyMastersData(data);
+    } catch (error) {
+      setMasterError(
+        error instanceof Error ? error.message : 'Unable to load master data.',
+      );
+    } finally {
+      setIsLoadingMasters(false);
+    }
+  }, [applyMastersData, fetchMasterData]);
 
   useEffect(() => {
+    let cancelled = false;
     const controller = new AbortController();
-    void syncMasters(controller.signal);
-    return () => controller.abort();
-  }, [syncMasters]);
+
+    fetchMasterData(controller.signal)
+      .then((data) => {
+        if (!cancelled && !controller.signal.aborted) {
+          applyMastersData(data);
+        }
+      })
+      .catch((error) => {
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === 'AbortError')
+        ) {
+          return;
+        }
+
+        setMasterError(
+          error instanceof Error ? error.message : 'Unable to load master data.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setIsLoadingMasters(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [applyMastersData, fetchMasterData]);
 
   const registryTabs: RegistryTabMeta[] = useMemo(
     () => [
@@ -425,10 +453,10 @@ export default function MasterDataPage() {
                   transition={{ duration: 0.3, ease: 'easeOut' }}
                   className="mb-6 grid gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(390px,0.9fr)] xl:items-stretch"
                 >
-                  <header className="flex flex-col justify-between rounded-2xl border border-[var(--ml-rule)] bg-[var(--ml-surface)] p-5 shadow-xs sm:p-7">
+                  <header className="flex flex-col justify-between rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-br from-white via-white to-[#f5f8fc] p-5 shadow-xs sm:p-7">
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="master-mono inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ml-pine)]">
+                        <span className="master-mono inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#1e3a5f]">
                           <span
                             className="h-2 w-2 rounded-xs bg-[var(--ml-amber)]"
                             aria-hidden="true"
@@ -475,14 +503,14 @@ export default function MasterDataPage() {
                             }
                             className={`group relative cursor-pointer overflow-hidden rounded-xl border px-3.5 py-3 text-left transition-all duration-150 ${
                               isActive
-                                ? 'border-[var(--ml-pine)] bg-[var(--ml-pine-tint)] shadow-xs'
-                                : 'border-[var(--ml-rule)] bg-[var(--ml-paper-soft)] hover:border-[var(--ml-rule-strong)] hover:bg-white'
+                                ? 'border-[var(--ml-pine)] bg-gradient-to-b from-[#1e3a5f]/9 to-[#2d5a8c]/5 shadow-xs'
+                                : 'border-[var(--ml-rule)] bg-gradient-to-b from-[var(--ml-paper-soft)] to-white hover:border-[var(--ml-rule-strong)] hover:from-white hover:to-[#f8fafc]'
                             }`}
                           >
                             {isActive ? (
                               <motion.span
                                 layoutId="master-registry-indicator"
-                                className="absolute inset-x-0 top-0 h-[3px] bg-[var(--ml-amber)]"
+                                className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#1e3a5f] to-[#3b6ea5]"
                                 transition={{
                                   type: 'spring',
                                   stiffness: 420,
@@ -503,7 +531,7 @@ export default function MasterDataPage() {
                               <span
                                 className={`master-mono rounded-md px-1.5 py-0.5 text-xs font-bold tabular-nums ${
                                   isActive
-                                    ? 'bg-[var(--ml-pine)] text-white'
+                                    ? 'bg-gradient-to-b from-[#254773] to-[#193252] text-white'
                                     : 'bg-white text-[var(--ml-ink)] ring-1 ring-[var(--ml-rule)]'
                                 }`}
                               >

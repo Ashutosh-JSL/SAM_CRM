@@ -114,10 +114,10 @@ export default function SimpleRegistryPanel({
   return (
     <div className="grid gap-6 xl:grid-cols-[410px_minmax(0,1fr)] xl:items-start">
       {/* Left Rail — Architectural Composer */}
-      <section className="rounded-2xl border border-[var(--ml-rule)] bg-[var(--ml-surface)] p-5 shadow-xs sm:p-6">
+      <section className="rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-br from-white via-white to-[#f5f8fc] p-5 shadow-xs sm:p-6">
         <div className="border-b border-[var(--ml-rule)] pb-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="master-mono rounded-sm border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ml-pine)]">
+            <span className="master-mono rounded-sm border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1e3a5f]">
               {config.indexCode} // {config.eyebrow}
             </span>
             <span className="master-mono text-[11px] text-[var(--ml-ink-muted)]">
@@ -166,7 +166,7 @@ export default function SimpleRegistryPanel({
               className={`h-11 w-full rounded-xl border bg-white px-3.5 text-base text-[var(--ml-ink)] outline-none transition-colors duration-150 sm:h-10 sm:text-sm ${
                 fieldError
                   ? 'border-red-400 focus:border-red-600 focus:ring-2 focus:ring-red-100'
-                  : 'border-[var(--ml-rule)] focus:border-[var(--ml-pine)] focus:ring-2 focus:ring-[#113831]/15'
+                  : 'border-[var(--ml-rule)] focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
               }`}
               placeholder={config.placeholder}
             />
@@ -177,7 +177,7 @@ export default function SimpleRegistryPanel({
             type="submit"
             disabled={isSaving || isLoadingMasters}
             aria-busy={isSaving}
-            className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-[var(--ml-pine)] px-4 text-xs font-semibold tracking-wide text-white transition-colors duration-150 hover:bg-[var(--ml-pine-deep)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-10"
+            className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-xl bg-gradient-to-b from-[#254773] to-[#193252] px-4 text-xs font-semibold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-150 hover:from-[#1f3d63] hover:to-[#13263f] disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:h-10"
           >
             {isSaving ? 'Saving Record...' : config.submitLabel}
           </button>
@@ -185,14 +185,14 @@ export default function SimpleRegistryPanel({
       </section>
 
       {/* Right Rail — Searchable Directory Ledger */}
-      <section className="min-w-0 overflow-hidden rounded-2xl border border-[var(--ml-rule)] bg-[var(--ml-surface)] shadow-xs">
-        <div className="flex flex-col gap-3 border-b border-[var(--ml-rule)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="min-w-0 overflow-hidden rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-b from-white to-[#fafcfe] shadow-xs">
+        <div className="flex flex-col gap-3 border-b border-[var(--ml-rule)] bg-gradient-to-b from-white to-[#f6f8fc] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="master-display text-base font-semibold text-[var(--ml-ink)]">
                 {config.directoryTitle}
               </h3>
-              <span className="master-mono rounded-md border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--ml-pine)]">
+              <span className="master-mono rounded-md border border-[var(--ml-rule)] bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1e3a5f]">
                 {filteredItems.length}
                 {searchQuery.trim() ? ` / ${items.length}` : ''}
               </span>
@@ -212,7 +212,7 @@ export default function SimpleRegistryPanel({
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={config.searchPlaceholder}
-              className="h-10 w-full rounded-xl border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-3 text-sm text-[var(--ml-ink)] outline-none transition-colors placeholder:text-[var(--ml-ink-subtle)] focus:border-[var(--ml-pine)] focus:bg-white focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:text-xs"
+              className="h-10 w-full rounded-xl border border-[var(--ml-rule)] bg-[var(--ml-paper)] px-3 text-sm text-[var(--ml-ink)] outline-none transition-colors placeholder:text-[var(--ml-ink-subtle)] focus:border-[#1e3a5f] focus:bg-white focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:text-xs"
             />
           </div>
         </div>
@@ -230,7 +230,7 @@ export default function SimpleRegistryPanel({
                 <article key={item.id} className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <span className="master-mono text-[11px] font-semibold text-[var(--ml-pine)]">
+                      <span className="master-mono text-[11px] font-semibold text-[#1e3a5f]">
                         {code} · ID {item.id}
                       </span>
                       <p className="mt-0.5 text-sm font-semibold text-[var(--ml-ink)]">
@@ -257,7 +257,7 @@ export default function SimpleRegistryPanel({
                             maxLength: config.maxLength,
                           })
                         }
-                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--ml-rule)] bg-white px-3 text-xs font-semibold text-[var(--ml-ink)] transition-colors hover:border-[var(--ml-pine)] hover:text-[var(--ml-pine)]"
+                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--ml-rule)] bg-white px-3 text-xs font-semibold text-[var(--ml-ink)] transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
                       >
                         Rename
                       </button>
@@ -293,7 +293,7 @@ export default function SimpleRegistryPanel({
         {/* Desktop Ledger Table */}
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full border-collapse text-left text-sm">
-            <thead className="master-mono border-b border-[var(--ml-rule)] bg-[var(--ml-paper)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ml-ink-muted)]">
+            <thead className="master-mono border-b border-[var(--ml-rule)] bg-gradient-to-b from-[#f5f7fb] to-[#ecf0f6] text-[11px] font-semibold uppercase tracking-wider text-[var(--ml-ink-muted)]">
               <tr>
                 <th scope="col" className="w-36 px-5 py-3">
                   Reference ID
@@ -333,7 +333,7 @@ export default function SimpleRegistryPanel({
                       key={item.id}
                       className="transition-colors duration-150 hover:bg-[var(--ml-paper-soft)]"
                     >
-                      <td className="master-mono px-5 py-3.5 text-xs font-semibold tabular-nums text-[var(--ml-pine)]">
+                      <td className="master-mono px-5 py-3.5 text-xs font-semibold tabular-nums text-[#1e3a5f]">
                         <span>{code}</span>
                         <span className="ml-2 font-normal text-[var(--ml-ink-muted)]">
                           #{item.id}
@@ -369,7 +369,7 @@ export default function SimpleRegistryPanel({
                                   maxLength: config.maxLength,
                                 })
                               }
-                              className="h-8 cursor-pointer rounded-lg border border-[var(--ml-rule)] bg-white px-2.5 text-xs font-medium text-[var(--ml-ink)] transition-colors hover:border-[var(--ml-pine)] hover:text-[var(--ml-pine)]"
+                              className="h-8 cursor-pointer rounded-lg border border-[var(--ml-rule)] bg-white px-2.5 text-xs font-medium text-[var(--ml-ink)] transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
                             >
                               Rename
                             </button>

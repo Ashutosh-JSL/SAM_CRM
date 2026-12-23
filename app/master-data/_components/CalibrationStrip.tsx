@@ -113,39 +113,39 @@ export default function CalibrationStrip({
   return (
     <section
       aria-label="Instrumentation tolerance calibration"
-      className="master-calibration-panel relative overflow-hidden rounded-2xl border border-[#184b41] p-5 text-white shadow-sm sm:p-6"
+      className="master-calibration-panel relative overflow-hidden rounded-2xl border border-[#2b4d78] p-5 text-white shadow-sm sm:p-6"
     >
       <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="master-mono inline-flex items-center gap-1.5 rounded-sm border border-[#eab308]/35 bg-[#eab308]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#fde68a]">
+              <span className="master-mono inline-flex items-center gap-1.5 rounded-sm border border-blue-200/35 bg-blue-400/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-100">
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-[#eab308]"
+                  className="h-1.5 w-1.5 rounded-full bg-blue-300"
                   aria-hidden="true"
                 />
                 Calibration Gate
               </span>
-              <span className="master-mono text-[11px] uppercase tracking-wider text-emerald-100/70">
+              <span className="master-mono text-[11px] uppercase tracking-wider text-slate-200/75">
                 Weight Variance Trigger
               </span>
             </div>
             <h3 className="master-display mt-2 text-lg font-semibold tracking-tight text-white">
               Instrumentation Tolerance
             </h3>
-            <p className="mt-1 max-w-md text-xs leading-relaxed text-emerald-100/80">
+            <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-200/85">
               Entries at or exceeding ±{formatDecimal(toleranceKg)} kg
               automatically escalate to Instrumentation verification.
             </p>
           </div>
 
-          <div className="rounded-xl border border-white/15 bg-black/20 px-3.5 py-2.5 text-right backdrop-blur-xs">
-            <p className="master-mono text-[10px] uppercase tracking-[0.14em] text-emerald-100/65">
+          <div className="rounded-xl border border-white/15 bg-black/15 px-3.5 py-2.5 text-right backdrop-blur-xs">
+            <p className="master-mono text-[10px] uppercase tracking-[0.14em] text-slate-200/70">
               Active Limit
             </p>
-            <p className="master-display master-mono mt-0.5 text-2xl font-bold tabular-nums text-[#fde68a]">
+            <p className="master-display master-mono mt-0.5 text-2xl font-bold tabular-nums text-white">
               ±{formatDecimal(toleranceKg)}
-              <span className="ml-1 text-xs font-medium text-emerald-100/75">
+              <span className="ml-1 text-xs font-medium text-blue-200/80">
                 kg
               </span>
             </p>
@@ -153,25 +153,25 @@ export default function CalibrationStrip({
         </div>
 
         {/* Live Interactive Calibration Slicer */}
-        <div className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-3">
+        <div className="rounded-xl border border-white/12 bg-black/15 px-3.5 py-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             {isAdmin ? (
               <label
                 htmlFor="master-tolerance-slicer"
-                className="master-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-100/70"
+                className="master-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-200/80"
               >
                 Live Tolerance Slicer
               </label>
             ) : (
-              <span className="master-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-100/70">
+              <span className="master-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-200/80">
                 Active Scale Position
               </span>
             )}
             <span
               className={`master-mono rounded-sm px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                 hasEditedMismatch
-                  ? 'border border-[#eab308]/45 bg-[#eab308]/20 text-[#fef08a]'
-                  : 'text-emerald-100/75'
+                  ? 'border border-blue-200/45 bg-blue-300/20 text-blue-50'
+                  : 'text-slate-200/80'
               }`}
             >
               {hasEditedMismatch
@@ -182,7 +182,7 @@ export default function CalibrationStrip({
 
           <div className="relative h-7 select-none">
             {/* Base rail */}
-            <div className="pointer-events-none absolute inset-x-0 top-3 h-1 rounded-full bg-white/15" />
+            <div className="pointer-events-none absolute inset-x-0 top-3 h-1 rounded-full bg-white/18" />
 
             {/* Tick marks along rail */}
             {SCALE_LABELS.map((tick) => (
@@ -199,15 +199,15 @@ export default function CalibrationStrip({
               <div
                 aria-hidden="true"
                 title={`Current active limit: ±${formatDecimal(toleranceKg)} kg`}
-                className="pointer-events-none absolute top-1.5 h-4 w-0.5 -translate-x-1/2 bg-emerald-200/75"
+                className="pointer-events-none absolute top-1.5 h-4 w-0.5 -translate-x-1/2 bg-slate-200/75"
                 style={{ left: `${savedMarkerPercent}%` }}
               />
             ) : null}
 
-            {/* Live amber fill bar */}
+            {/* Live steel-blue fill bar */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-0 top-3 h-1 rounded-full bg-[#eab308] transition-[width] duration-75"
+              className="pointer-events-none absolute left-0 top-3 h-1 rounded-full bg-gradient-to-r from-[#60a5fa] to-[#bfdbfe] transition-[width] duration-75"
               style={{ width: `${liveMarkerPercent}%` }}
             />
 
@@ -235,19 +235,19 @@ export default function CalibrationStrip({
               />
             ) : null}
 
-            {/* Glowing calibration reticle thumb */}
+            {/* Restrained calibration thumb */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 -translate-x-1/2 transition-[left] duration-75 peer-focus-visible:ring-2 peer-focus-visible:ring-[#fef08a] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#0b2520] rounded-xs"
+              className="pointer-events-none absolute top-1 -translate-x-1/2 rounded-xs transition-[left] duration-75 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-200 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#13263f]"
               style={{ left: `${liveMarkerPercent}%` }}
             >
-              <div className="h-5 w-2.5 rounded-xs border border-[#fef08a] bg-[#eab308] shadow-[0_0_12px_rgba(234,179,8,0.75)]" />
+              <div className="h-5 w-2.5 rounded-xs border border-white bg-blue-200 shadow-xs" />
             </div>
           </div>
 
           <div
             aria-hidden="true"
-            className="master-mono relative mt-1 h-4 text-[10px] text-emerald-100/60"
+            className="master-mono relative mt-1 h-4 text-[10px] text-slate-300/70"
           >
             {SCALE_LABELS.map((mark) => (
               <span
@@ -284,7 +284,7 @@ export default function CalibrationStrip({
             className="space-y-3 border-t border-white/12 pt-4"
           >
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="master-mono mr-1 text-[10px] uppercase tracking-wider text-emerald-100/65">
+              <span className="master-mono mr-1 text-[10px] uppercase tracking-wider text-slate-200/75">
                 Presets:
               </span>
               {CALIBRATION_PRESETS.map((preset) => {
@@ -297,8 +297,8 @@ export default function CalibrationStrip({
                     onClick={() => onPresetSelect(preset)}
                     className={`master-mono cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                       isSelected
-                        ? 'border-[#eab308] bg-[#eab308]/20 text-[#fef08a]'
-                        : 'border-white/15 bg-white/5 text-emerald-100/80 hover:border-white/30 hover:bg-white/10'
+                        ? 'border-white/75 bg-white/20 text-white'
+                        : 'border-white/18 bg-white/6 text-slate-200 hover:border-white/35 hover:bg-white/12'
                     }`}
                   >
                     ±{preset}
@@ -328,10 +328,10 @@ export default function CalibrationStrip({
                     }
                     onChange={(event) => onToleranceChange(event.target.value)}
                     onBlur={onToleranceBlur}
-                    className={`master-mono h-11 w-full rounded-lg border bg-white/95 pr-10 pl-3 text-base font-medium tabular-nums text-[#101b17] outline-none transition-colors sm:h-10 sm:text-sm ${
+                    className={`master-mono h-11 w-full rounded-lg border bg-white/95 pr-10 pl-3 text-base font-medium tabular-nums text-slate-900 outline-none transition-colors sm:h-10 sm:text-sm ${
                       toleranceError
                         ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-200'
-                        : 'border-white/25 focus:border-[#eab308] focus:ring-2 focus:ring-[#eab308]/35'
+                        : 'border-white/30 focus:border-blue-300 focus:ring-2 focus:ring-blue-300/35'
                     }`}
                     placeholder="10.00"
                   />
@@ -353,14 +353,14 @@ export default function CalibrationStrip({
                 type="submit"
                 disabled={!canApplyLimit}
                 aria-busy={isSavingTolerance}
-                className="h-11 shrink-0 cursor-pointer rounded-lg bg-[#eab308] px-4 text-xs font-semibold text-[#0b2520] transition-colors hover:bg-[#facc15] disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-white/50 sm:h-10"
+                className="h-11 shrink-0 cursor-pointer rounded-lg bg-white px-4 text-xs font-semibold text-[#1e3a5f] transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:bg-white/25 disabled:text-white/60 sm:h-10"
               >
                 {isSavingTolerance ? 'Applying...' : 'Apply Limit'}
               </button>
             </div>
           </form>
         ) : (
-          <div className="flex items-center justify-between gap-2 border-t border-white/12 pt-3 text-xs text-emerald-100/80">
+          <div className="flex items-center justify-between gap-2 border-t border-white/12 pt-3 text-xs text-slate-200/85">
             <span>Only Admin role users may recalibrate tolerance limits.</span>
             <span className="master-mono shrink-0 rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white">
               Locked
@@ -369,7 +369,7 @@ export default function CalibrationStrip({
         )}
 
         {toleranceUpdatedBy || toleranceUpdatedAt ? (
-          <p className="master-mono text-[11px] text-emerald-100/60">
+          <p className="master-mono text-[11px] text-slate-300/70">
             Last calibrated
             {toleranceUpdatedBy ? ` by ${toleranceUpdatedBy}` : ''}
             {toleranceUpdatedAt

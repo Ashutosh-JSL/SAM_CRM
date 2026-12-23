@@ -4,14 +4,30 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import AlertBanner from '@/app/components/AlertBanner';
 import AppShell from '@/app/components/AppShell';
+import CustomSelect from '@/app/components/CustomSelect';
+import ExportExcelButton from '@/app/components/ExportExcelButton';
+import { DateRangePicker } from '@/app/components/date-range-picker';
 import StatusModal, {
   type StatusModalState,
 } from '@/app/components/StatusModal';
 import {
+  exportQualitySamplesExcel,
+  formatExcelDateRange,
+  resolveExcelFilterLabel,
+} from '@/app/lib/excelExport';
+import {
+  FILTER_ALL_VALUE,
+  HIGH_VARIANCE_THRESHOLD_KG,
+  buildDistinctTextOptions,
   formatDecimal,
   formatEmployee,
   getApprovalStatusBadgeClass,
-  getWeightDifferenceBadgeClass,
+  getEntryDifferenceBadgeClass,
+  matchesEntryDateRange,
+  matchesTextFilter,
+  normalizeDateRangeKeys,
+  resolveEntryToleranceKg,
+  splitEntryDateTime,
   type WeightEntryRecord,
 } from '@/app/lib/weightEntries';
 import { hasQualityRole } from '@/lib/roles';
@@ -20,6 +36,7 @@ type QualitySamplesResponse = {
   success?: boolean;
   message?: string;
   samples?: WeightEntryRecord[];
+  toleranceKg?: number;
 };
 
 type QualityDecision = 'Approved' | 'Rejected';
@@ -91,12 +108,12 @@ function QualityDecisionButtons({
             ? `h-11 w-full rounded-lg border bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 ${
                 rowError
                   ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                  : 'border-slate-200 focus:border-[#113831]'
+                  : 'border-slate-200 focus:border-[#1e3a5f]'
               }`
             : `h-8 w-full rounded-md border bg-white px-2.5 text-xs text-slate-900 outline-none placeholder:text-slate-400 ${
                 rowError
                   ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                  : 'border-slate-200 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15'
+                  : 'border-slate-200 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
               }`
         }
       />
@@ -120,8 +137,8 @@ function QualityDecisionButtons({
           onClick={() => onDecision([entry.EntryID], 'Approved')}
           className={`${baseClass} ${
             status === 'Approved'
-              ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 opacity-75'
-              : 'bg-[#113831] text-white hover:bg-[#0c2924] disabled:bg-slate-300 disabled:text-slate-600'
+              ? 'border border-emerald-200 bg-gradient-to-b from-emerald-50 to-emerald-100/70 text-emerald-700 opacity-75'
+              : 'bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:from-[#1f3d63] hover:to-[#13263f] disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none'
           }`}
         >
           {submittingKey === approveKey
@@ -161,8 +178,16 @@ export default function QualityPage() {
   );
 
   const [samples, setSamples] = useState<WeightEntryRecord[]>([]);
+  const [activeToleranceKg, setActiveToleranceKg] = useState<number>(
+    HIGH_VARIANCE_THRESHOLD_KG,
+  );
   const [statusFilter, setStatusFilter] = useState<QualityFilterStatus>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [startDate, setStartDate] = useState<Date | undefined>(undefined);
+  const [endDate, setEndDate] = useState<Date | undefined>(undefined);
+  const [shiftFilter, setShiftFilter] = useState(FILTER_ALL_VALUE);
+  const [workCenterFilter, setWorkCenterFilter] = useState(FILTER_ALL_VALUE);
+  const [functionFilter, setFunctionFilter] = useState(FILTER_ALL_VALUE);
   const [selectedEntryIds, setSelectedEntryIds] = useState<number[]>([]);
   const [remarkDrafts, setRemarkDrafts] = useState<Record<number, string>>({});
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
@@ -173,53 +198,90 @@ export default function QualityPage() {
   const [message, setMessage] = useState('');
   const [modal, setModal] = useState<StatusModalState | null>(null);
 
-  const syncSamples = useCallback(async (signal?: AbortSignal) => {
+  const applySamplesData = useCallback((data: QualitySamplesResponse) => {
+    const nextSamples = data.samples ?? [];
+    setSamples(nextSamples);
+    if (
+      typeof data.toleranceKg === 'number' &&
+      Number.isFinite(data.toleranceKg) &&
+      data.toleranceKg > 0
+    ) {
+      setActiveToleranceKg(data.toleranceKg);
+    }
+    const validIds = new Set(nextSamples.map((item) => item.EntryID));
+    setSelectedEntryIds((current) =>
+      current.filter((entryId) => validIds.has(entryId)),
+    );
+  }, []);
+
+  const fetchQualitySamplesData = useCallback(async (signal?: AbortSignal) => {
+    const response = await fetch('/api/quality', { signal });
+    const data = (await response.json()) as QualitySamplesResponse;
+
+    if (!response.ok) {
+      throw new Error(data.message ?? 'Unable to load quality samples.');
+    }
+
+    return data;
+  }, []);
+
+  const loadSamples = useCallback(async () => {
+    setIsLoading(true);
+    setError('');
     try {
-      const response = await fetch('/api/quality', { signal });
-      const data = (await response.json()) as QualitySamplesResponse;
-
-      if (!response.ok) {
-        throw new Error(data.message ?? 'Unable to load quality samples.');
-      }
-
-      const nextSamples = data.samples ?? [];
-      setSamples(nextSamples);
-      const validIds = new Set(nextSamples.map((item) => item.EntryID));
-      setSelectedEntryIds((current) =>
-        current.filter((entryId) => validIds.has(entryId)),
-      );
+      const data = await fetchQualitySamplesData();
+      applySamplesData(data);
     } catch (loadError) {
-      if (loadError instanceof DOMException && loadError.name === 'AbortError') {
-        return;
-      }
-
       setError(
         loadError instanceof Error
           ? loadError.message
           : 'Unable to load quality samples.',
       );
     } finally {
-      if (!signal?.aborted) {
-        setIsLoading(false);
-      }
+      setIsLoading(false);
     }
-  }, []);
-
-  const loadSamples = useCallback(async () => {
-    setIsLoading(true);
-    setError('');
-    await syncSamples();
-  }, [syncSamples]);
+  }, [applySamplesData, fetchQualitySamplesData]);
 
   useEffect(() => {
     if (!canAccessQuality) {
       return;
     }
 
+    let cancelled = false;
     const controller = new AbortController();
-    void syncSamples(controller.signal);
-    return () => controller.abort();
-  }, [canAccessQuality, syncSamples]);
+
+    fetchQualitySamplesData(controller.signal)
+      .then((data) => {
+        if (!cancelled && !controller.signal.aborted) {
+          applySamplesData(data);
+        }
+      })
+      .catch((loadError) => {
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          (loadError instanceof DOMException && loadError.name === 'AbortError')
+        ) {
+          return;
+        }
+
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : 'Unable to load quality samples.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [applySamplesData, canAccessQuality, fetchQualitySamplesData]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -245,12 +307,82 @@ export default function QualityPage() {
     };
   }, [samples]);
 
+  const shiftOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        samples.map((sample) => sample.ShiftName),
+        'All shifts',
+      ),
+    [samples],
+  );
+
+  const workCenterOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        samples.map((sample) => sample.WorkCenterName),
+        'All work centers',
+      ),
+    [samples],
+  );
+
+  const functionOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        samples.map((sample) => sample.FunctionName),
+        'All functions',
+      ),
+    [samples],
+  );
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (searchQuery.trim()) count += 1;
+    if (startDate || endDate) count += 1;
+    if (shiftFilter) count += 1;
+    if (workCenterFilter) count += 1;
+    if (functionFilter) count += 1;
+    return count;
+  }, [
+    endDate,
+    functionFilter,
+    searchQuery,
+    shiftFilter,
+    startDate,
+    workCenterFilter,
+  ]);
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setStartDate(undefined);
+    setEndDate(undefined);
+    setShiftFilter(FILTER_ALL_VALUE);
+    setWorkCenterFilter(FILTER_ALL_VALUE);
+    setFunctionFilter(FILTER_ALL_VALUE);
+  };
+
   const filteredSamples = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
+    const { startKey, endKey } = normalizeDateRangeKeys(startDate, endDate);
 
     return samples.filter((sample) => {
       const status = getNormalizedQualityStatus(sample);
       if (statusFilter !== 'All' && status !== statusFilter) {
+        return false;
+      }
+
+      if (!matchesEntryDateRange(sample.EntryDate, startKey, endKey)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(sample.ShiftName, shiftFilter)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(sample.WorkCenterName, workCenterFilter)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(sample.FunctionName, functionFilter)) {
         return false;
       }
 
@@ -263,6 +395,7 @@ export default function QualityPage() {
         sample.EntryDate,
         sample.ShiftName,
         sample.WorkCenterName,
+        sample.FunctionName,
         sample.EnteredBy,
         sample.EnteredByName,
         sample.OperationSignBy,
@@ -275,7 +408,16 @@ export default function QualityPage() {
 
       return searchable.includes(query);
     });
-  }, [samples, searchQuery, statusFilter]);
+  }, [
+    endDate,
+    functionFilter,
+    samples,
+    searchQuery,
+    shiftFilter,
+    startDate,
+    statusFilter,
+    workCenterFilter,
+  ]);
 
   const filteredSampleIds = useMemo(
     () => filteredSamples.map((sample) => sample.EntryID),
@@ -459,7 +601,7 @@ export default function QualityPage() {
           <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
             <StatusModal modal={modal} onClose={closeModal} />
 
-            <div className="mb-6 flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
+            <div className="mb-6 flex flex-col gap-4 border-b border-[#dce2ea] pb-5 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
                   Quality Approval Queue
@@ -470,12 +612,12 @@ export default function QualityPage() {
                 </p>
               </div>
 
-              <div className="grid w-full grid-cols-2 divide-x divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-xs sm:w-auto sm:grid-cols-4 sm:divide-y-0">
+              <div className="grid w-full grid-cols-2 divide-x divide-y divide-[#dce2ea] rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] shadow-xs sm:w-auto sm:grid-cols-4 sm:divide-y-0">
                 <div className="px-4 py-2.5">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                     Pending
                   </p>
-                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#c27803]">
+                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-amber-700">
                     {counts.pending}
                   </p>
                 </div>
@@ -483,7 +625,7 @@ export default function QualityPage() {
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                     Approved
                   </p>
-                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#113831]">
+                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#1e3a5f]">
                     {counts.approved}
                   </p>
                 </div>
@@ -509,8 +651,8 @@ export default function QualityPage() {
             <AlertBanner tone="error" message={error} />
             <AlertBanner tone="success" message={message} />
 
-            <section className="w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-              <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+            <section className="w-full overflow-hidden rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#fafcfe] shadow-xs">
+              <div className="flex flex-col gap-3 border-b border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
                 <div
                   role="tablist"
                   aria-label="Filter quality samples by status"
@@ -525,10 +667,10 @@ export default function QualityPage() {
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setStatusFilter(tab.key)}
-                        className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors sm:min-h-[36px] ${
+                        className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-all sm:min-h-[36px] ${
                           isActive
-                            ? 'border-[#113831] bg-[#113831] text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            ? 'border-[#1e3a5f] bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                            : 'border-slate-200 bg-gradient-to-b from-white to-slate-50 text-slate-700 hover:from-slate-50 hover:to-slate-100'
                         }`}
                       >
                         <span>{tab.label}</span>
@@ -546,10 +688,66 @@ export default function QualityPage() {
                   })}
                 </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <div className="relative min-w-0 sm:w-64">
-                    <label htmlFor="quality-search" className="sr-only">
-                      Search samples
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="quality-batch-remark" className="sr-only">
+                    Batch remark for selected samples
+                  </label>
+                  <input
+                    id="quality-batch-remark"
+                    type="text"
+                    maxLength={500}
+                    value={batchRemark}
+                    onChange={(event) => setBatchRemark(event.target.value)}
+                    placeholder="Batch remark (required to reject)"
+                    className="h-11 min-w-44 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:flex-none sm:text-xs"
+                  />
+                  <span className="rounded-md border border-slate-200 bg-[#f0f3f7] px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700">
+                    Selected: {visibleSelectedIds.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={
+                      submittingKey !== null ||
+                      visibleSelectedIds.length === 0
+                    }
+                    aria-busy={submittingKey === 'batch-Approved'}
+                    onClick={() =>
+                      void handleDecision(visibleSelectedIds, 'Approved')
+                    }
+                    className="h-11 flex-1 cursor-pointer rounded-lg bg-gradient-to-b from-[#254773] to-[#193252] px-3.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all hover:from-[#1f3d63] hover:to-[#13263f] disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:h-9 sm:flex-none"
+                  >
+                    {submittingKey === 'batch-Approved'
+                      ? 'Approving...'
+                      : 'Approve Selected'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      submittingKey !== null ||
+                      visibleSelectedIds.length === 0
+                    }
+                    aria-busy={submittingKey === 'batch-Rejected'}
+                    onClick={() =>
+                      void handleDecision(visibleSelectedIds, 'Rejected')
+                    }
+                    className="h-11 flex-1 cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:flex-none"
+                  >
+                    {submittingKey === 'batch-Rejected'
+                      ? 'Rejecting...'
+                      : 'Reject Selected'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Search, Date Range, Shift, Work Center & Function Filter Toolbar */}
+              <div className="space-y-2.5 border-b border-[#dce2ea] bg-gradient-to-b from-[#f6f8fc] to-[#eef2f7] px-4 py-3 sm:px-5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(200px,1.2fr)_minmax(190px,1fr)_minmax(145px,0.75fr)_minmax(170px,0.85fr)_minmax(170px,0.85fr)]">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="quality-search"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Search
                     </label>
                     <input
                       id="quality-search"
@@ -557,70 +755,157 @@ export default function QualityPage() {
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
                       placeholder="Search entry #, shift, work center..."
-                      className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:text-xs"
+                      className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:text-xs"
                     />
                   </div>
 
-                  {filteredSampleIds.length > 0 ? (
-                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 md:hidden">
-                      <input
-                        type="checkbox"
-                        checked={isAllVisibleSelected}
-                        onChange={toggleSelectAllVisible}
-                        className="h-4 w-4 rounded border-slate-300"
-                      />
-                      Select All Visible
+                  <div>
+                    <label
+                      htmlFor="quality-date-range"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Date Range
                     </label>
-                  ) : null}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label htmlFor="quality-batch-remark" className="sr-only">
-                      Batch remark for selected samples
-                    </label>
-                    <input
-                      id="quality-batch-remark"
-                      type="text"
-                      maxLength={500}
-                      value={batchRemark}
-                      onChange={(event) => setBatchRemark(event.target.value)}
-                      placeholder="Batch remark (required to reject)"
-                      className="h-11 min-w-44 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:flex-none sm:text-xs"
+                    <DateRangePicker
+                      id="quality-date-range"
+                      startDate={startDate}
+                      endDate={endDate}
+                      onRangeChange={(nextStart, nextEnd) => {
+                        setStartDate(nextStart);
+                        setEndDate(nextEnd);
+                      }}
+                      placeholder="All dates"
                     />
-                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700">
-                      Selected: {visibleSelectedIds.length}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="quality-shift-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Shift
+                    </label>
+                    <CustomSelect
+                      id="quality-shift-filter"
+                      ariaLabel="Filter quality samples by shift"
+                      options={shiftOptions}
+                      value={shiftFilter}
+                      onChange={setShiftFilter}
+                      placeholder="All shifts"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="quality-work-center-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Work Center
+                    </label>
+                    <CustomSelect
+                      id="quality-work-center-filter"
+                      ariaLabel="Filter quality samples by work center"
+                      options={workCenterOptions}
+                      value={workCenterFilter}
+                      onChange={setWorkCenterFilter}
+                      placeholder="All work centers"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="quality-function-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Function
+                    </label>
+                    <CustomSelect
+                      id="quality-function-filter"
+                      ariaLabel="Filter quality samples by function"
+                      options={functionOptions}
+                      value={functionFilter}
+                      onChange={setFunctionFilter}
+                      placeholder="All functions"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                    <span>
+                      Showing{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {filteredSamples.length}
+                      </span>{' '}
+                      of{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {samples.length}
+                      </span>
                     </span>
-                    <button
-                      type="button"
-                      disabled={
-                        submittingKey !== null ||
-                        visibleSelectedIds.length === 0
-                      }
-                      aria-busy={submittingKey === 'batch-Approved'}
+                    {filteredSampleIds.length > 0 ? (
+                      <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 md:hidden">
+                        <input
+                          type="checkbox"
+                          checked={isAllVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          className="h-4 w-4 rounded border-slate-300"
+                        />
+                        Select All Visible
+                      </label>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeFilterCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={clearAllFilters}
+                        className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
+                      >
+                        Clear filters ({activeFilterCount})
+                      </button>
+                    ) : null}
+                    <ExportExcelButton
+                      count={filteredSamples.length}
                       onClick={() =>
-                        void handleDecision(visibleSelectedIds, 'Approved')
+                        exportQualitySamplesExcel(filteredSamples, {
+                          totalCount: samples.length,
+                          toleranceKg: activeToleranceKg,
+                          filters: [
+                            {
+                              label: 'Status',
+                              value:
+                                statusFilter !== 'All' ? statusFilter : '',
+                            },
+                            {
+                              label: 'Date Range',
+                              value: formatExcelDateRange(startDate, endDate),
+                            },
+                            {
+                              label: 'Shift',
+                              value: resolveExcelFilterLabel(
+                                shiftOptions,
+                                shiftFilter,
+                              ),
+                            },
+                            {
+                              label: 'Work Center',
+                              value: resolveExcelFilterLabel(
+                                workCenterOptions,
+                                workCenterFilter,
+                              ),
+                            },
+                            {
+                              label: 'Function',
+                              value: resolveExcelFilterLabel(
+                                functionOptions,
+                                functionFilter,
+                              ),
+                            },
+                            { label: 'Search', value: searchQuery.trim() },
+                          ],
+                        })
                       }
-                      className="h-11 flex-1 cursor-pointer rounded-lg bg-[#113831] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#0c2924] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-9 sm:flex-none"
-                    >
-                      {submittingKey === 'batch-Approved'
-                        ? 'Approving...'
-                        : 'Approve Selected'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        submittingKey !== null ||
-                        visibleSelectedIds.length === 0
-                      }
-                      aria-busy={submittingKey === 'batch-Rejected'}
-                      onClick={() =>
-                        void handleDecision(visibleSelectedIds, 'Rejected')
-                      }
-                      className="h-11 flex-1 cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:flex-none"
-                    >
-                      {submittingKey === 'batch-Rejected'
-                        ? 'Rejecting...'
-                        : 'Reject Selected'}
-                    </button>
+                    />
                   </div>
                 </div>
               </div>
@@ -634,6 +919,11 @@ export default function QualityPage() {
                 ) : filteredSamples.length > 0 ? (
                   filteredSamples.map((sample) => {
                     const status = getNormalizedQualityStatus(sample);
+                    const sampleToleranceKg = resolveEntryToleranceKg(
+                      sample,
+                      activeToleranceKg,
+                    );
+                    const sampleDateTime = splitEntryDateTime(sample.EntryDate);
                     return (
                       <article key={sample.EntryID} className="space-y-3 p-4">
                         <div className="flex items-start justify-between gap-3">
@@ -649,7 +939,10 @@ export default function QualityPage() {
                             />
                             <div>
                               <p className="font-mono text-xs font-semibold text-slate-900">
-                                #{sample.EntryID} · {sample.EntryDate ?? '-'}
+                                #{sample.EntryID} · {sampleDateTime.date}
+                              </p>
+                              <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                                Time: {sampleDateTime.time}
                               </p>
                               <p className="text-xs text-slate-600">
                                 Shift {sample.ShiftName ?? '-'} ·{' '}
@@ -666,7 +959,7 @@ export default function QualityPage() {
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+                        <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-[#f4f6f9]/80 p-2.5 sm:grid-cols-4">
                           <div>
                             <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
                               Standard
@@ -685,11 +978,21 @@ export default function QualityPage() {
                           </div>
                           <div>
                             <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                              Tolerance
+                            </p>
+                            <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-slate-700">
+                              ±{formatDecimal(sampleToleranceKg)} kg
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
                               Difference
                             </p>
                             <span
-                              className={`mt-0.5 inline-flex rounded px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getWeightDifferenceBadgeClass(
-                                sample.WeightDifference,
+                              title={`Compared against ±${formatDecimal(sampleToleranceKg)} kg tolerance.`}
+                              className={`mt-0.5 inline-flex rounded px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getEntryDifferenceBadgeClass(
+                                sample,
+                                activeToleranceKg,
                               )}`}
                             >
                               {formatDecimal(sample.WeightDifference)}
@@ -768,7 +1071,7 @@ export default function QualityPage() {
               {/* Desktop Table View */}
               <div className="hidden overflow-x-auto md:block">
                 <table className="w-full min-w-[1360px] border-collapse text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-medium uppercase tracking-wider text-slate-600">
+                  <thead className="border-b border-[#dce2ea] bg-gradient-to-b from-[#f5f7fb] to-[#ecf0f6] text-[11px] font-medium uppercase tracking-wider text-slate-600">
                     <tr>
                       <th scope="col" className="w-12 px-4 py-3">
                         <input
@@ -787,6 +1090,9 @@ export default function QualityPage() {
                         Date
                       </th>
                       <th scope="col" className="px-4 py-3">
+                        Time
+                      </th>
+                      <th scope="col" className="px-4 py-3">
                         Shift
                       </th>
                       <th scope="col" className="px-4 py-3">
@@ -797,6 +1103,9 @@ export default function QualityPage() {
                       </th>
                       <th scope="col" className="px-4 py-3 text-right">
                         Observed
+                      </th>
+                      <th scope="col" className="px-4 py-3 text-right">
+                        Tolerance
                       </th>
                       <th scope="col" className="px-4 py-3 text-right">
                         Difference
@@ -822,7 +1131,7 @@ export default function QualityPage() {
                     {isLoading && samples.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={13}
+                          colSpan={15}
                           className="px-4 py-8 text-center text-sm text-slate-500"
                         >
                           Loading assigned quality samples...
@@ -831,10 +1140,17 @@ export default function QualityPage() {
                     ) : filteredSamples.length > 0 ? (
                       filteredSamples.map((sample) => {
                         const status = getNormalizedQualityStatus(sample);
+                        const sampleToleranceKg = resolveEntryToleranceKg(
+                          sample,
+                          activeToleranceKg,
+                        );
+                        const sampleDateTime = splitEntryDateTime(
+                          sample.EntryDate,
+                        );
                         return (
                           <tr
                             key={sample.EntryID}
-                            className="transition-colors duration-150 hover:bg-slate-50/75"
+                            className="transition-colors duration-150 hover:bg-[#f4f6f9]/70"
                           >
                             <td className="px-4 py-3">
                               <input
@@ -850,8 +1166,11 @@ export default function QualityPage() {
                             <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums text-slate-900">
                               #{sample.EntryID}
                             </td>
-                            <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">
-                              {sample.EntryDate ?? '-'}
+                            <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap text-slate-700">
+                              {sampleDateTime.date}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap text-slate-700">
+                              {sampleDateTime.time}
                             </td>
                             <td className="px-4 py-3 text-xs font-medium text-slate-700">
                               {sample.ShiftName ?? '-'}
@@ -865,10 +1184,15 @@ export default function QualityPage() {
                             <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
                               {formatDecimal(sample.ActualWeight)}
                             </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-600">
+                              ±{formatDecimal(sampleToleranceKg)} kg
+                            </td>
                             <td className="px-4 py-3 text-right">
                               <span
-                                className={`inline-flex min-w-18 justify-end rounded-md px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getWeightDifferenceBadgeClass(
-                                  sample.WeightDifference,
+                                title={`Compared against ±${formatDecimal(sampleToleranceKg)} kg tolerance.`}
+                                className={`inline-flex min-w-18 justify-end rounded-md px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getEntryDifferenceBadgeClass(
+                                  sample,
+                                  activeToleranceKg,
                                 )}`}
                               >
                                 {formatDecimal(sample.WeightDifference)}
@@ -923,7 +1247,7 @@ export default function QualityPage() {
                     ) : (
                       <tr>
                         <td
-                          colSpan={13}
+                          colSpan={15}
                           className="px-4 py-8 text-center text-sm text-slate-500"
                         >
                           No quality samples match the selected filter.

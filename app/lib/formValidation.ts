@@ -78,6 +78,43 @@ export function validateIsoDateInput(
   return undefined;
 }
 
+export function validateIsoDateTimeInput(
+  value: string,
+  label = 'Date & time',
+): string | undefined {
+  const trimmed = value.trim();
+
+  if (!trimmed) {
+    return `${label} is required.`;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return validateIsoDateInput(trimmed, label);
+  }
+
+  const match = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/,
+  );
+  if (!match) {
+    return `${label} must be a valid date and time.`;
+  }
+
+  const dateError = validateIsoDateInput(match[1], label);
+  if (dateError) {
+    return dateError;
+  }
+
+  const hour = Number(match[2]);
+  const minute = Number(match[3]);
+  const second = match[4] !== undefined ? Number(match[4]) : 0;
+
+  if (hour > 23 || minute > 59 || second > 59) {
+    return `${label} must contain a valid time.`;
+  }
+
+  return undefined;
+}
+
 export function validateDecimalInput(
   value: string,
   label: string,

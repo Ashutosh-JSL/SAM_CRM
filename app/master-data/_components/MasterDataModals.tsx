@@ -69,7 +69,7 @@ export function EditMasterModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#09201c]/45 px-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 px-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget && !isSubmitting) {
           onCancel();
@@ -80,7 +80,7 @@ export function EditMasterModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="master-edit-dialog-title"
-        className="w-full max-w-md rounded-2xl border border-[var(--ml-rule)] bg-white p-6 shadow-xl"
+        className="w-full max-w-md rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-b from-white to-[#f8fafc] p-6 shadow-xl"
       >
         <div className="flex items-center justify-between gap-2 border-b border-[var(--ml-rule)] pb-3">
           <h2
@@ -91,7 +91,7 @@ export function EditMasterModal({
               ? `Update Employee Role (${target.id})`
               : `Rename ${target.label}`}
           </h2>
-          <span className="master-mono rounded-md bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-medium text-[var(--ml-pine)]">
+          <span className="master-mono rounded-md bg-[var(--ml-recessed)] px-2 py-0.5 text-[11px] font-medium text-[#1e3a5f]">
             #{target.id}
           </span>
         </div>
@@ -144,7 +144,7 @@ export function EditMasterModal({
               }${
                 error
                   ? 'border-red-400 focus:border-red-600 focus:ring-2 focus:ring-red-100'
-                  : 'border-[var(--ml-rule)] focus:border-[var(--ml-pine)] focus:ring-2 focus:ring-[#113831]/15'
+                  : 'border-[var(--ml-rule)] focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
               }`}
             />
             <FieldError id="master-edit-input-error" message={error} />
@@ -163,7 +163,7 @@ export function EditMasterModal({
               type="submit"
               disabled={isSubmitting}
               aria-busy={isSubmitting}
-              className="h-11 cursor-pointer rounded-xl bg-[var(--ml-pine)] px-4 text-xs font-semibold text-white transition-colors hover:bg-[var(--ml-pine-deep)] disabled:cursor-not-allowed disabled:bg-slate-300 sm:h-9"
+              className="h-11 cursor-pointer rounded-xl bg-gradient-to-b from-[#254773] to-[#193252] px-4 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all hover:from-[#1f3d63] hover:to-[#13263f] disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:shadow-none sm:h-9"
             >
               {isSubmitting ? 'Saving...' : 'Save Changes'}
             </button>
@@ -229,7 +229,7 @@ export function ConfirmDeactivateMasterModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#09201c]/45 px-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 px-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget && !isSubmitting) {
           onCancel();
@@ -241,7 +241,7 @@ export function ConfirmDeactivateMasterModal({
         aria-modal="true"
         aria-labelledby="master-deactivate-title"
         aria-describedby="master-deactivate-desc"
-        className="w-full max-w-md rounded-2xl border border-[var(--ml-rule)] bg-white p-6 shadow-xl"
+        className="w-full max-w-md rounded-2xl border border-[var(--ml-rule)] bg-gradient-to-b from-white to-[#f8fafc] p-6 shadow-xl"
       >
         <h2
           id="master-deactivate-title"
@@ -294,7 +294,7 @@ export function ConfirmDeactivateMasterModal({
             disabled={isSubmitting || hasFunctionLinks}
             aria-busy={isSubmitting}
             onClick={() => void onConfirm()}
-            className="h-11 cursor-pointer rounded-xl bg-red-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-red-300 sm:h-9"
+            className="h-11 cursor-pointer rounded-xl bg-gradient-to-b from-red-600 to-red-700 px-4 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all hover:from-red-700 hover:to-red-800 disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-red-300 disabled:shadow-none sm:h-9"
           >
             {isSubmitting ? 'Deactivating...' : `Deactivate ${typeLabel}`}
           </button>

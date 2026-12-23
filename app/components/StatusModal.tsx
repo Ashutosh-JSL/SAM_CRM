@@ -45,7 +45,7 @@ export default function StatusModal({ modal, onClose }: StatusModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 px-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -57,12 +57,12 @@ export default function StatusModal({ modal, onClose }: StatusModalProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+        className="w-full max-w-md rounded-xl border border-slate-200 bg-gradient-to-b from-white to-[#f8fafc] p-6 shadow-xl"
       >
         <h2
           id={titleId}
           className={`text-base font-semibold ${
-            modal.tone === 'success' ? 'text-[#113831]' : 'text-red-700'
+            modal.tone === 'success' ? 'text-[#1e3a5f]' : 'text-red-700'
           }`}
         >
           {modal.title}
@@ -75,7 +75,7 @@ export default function StatusModal({ modal, onClose }: StatusModalProps) {
             ref={okButtonRef}
             type="button"
             onClick={onClose}
-            className="h-9 cursor-pointer rounded-lg bg-[#113831] px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#0c2924]"
+            className="h-9 cursor-pointer rounded-lg bg-gradient-to-b from-[#254773] to-[#193252] px-4 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors duration-150 hover:from-[#1f3d63] hover:to-[#13263f]"
           >
             Done
           </button>

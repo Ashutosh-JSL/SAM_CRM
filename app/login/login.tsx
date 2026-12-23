@@ -121,15 +121,15 @@ export default function LoginPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="grid min-h-screen w-full overflow-x-hidden bg-[#f6f7f6] text-slate-900 lg:grid-cols-[minmax(0,1.25fr)_480px] xl:grid-cols-[minmax(0,1.35fr)_520px]">
-        <section className="relative hidden overflow-hidden bg-slate-950 lg:flex lg:flex-col lg:justify-between lg:p-11">
+      <main className="grid min-h-screen w-full overflow-x-hidden bg-transparent text-slate-900 lg:grid-cols-[minmax(0,1.25fr)_480px] xl:grid-cols-[minmax(0,1.35fr)_520px]">
+        <section className="relative hidden overflow-hidden bg-[#13263f] lg:flex lg:flex-col lg:justify-between lg:p-11">
           <div
             className="absolute inset-0 bg-cover bg-center"
             style={{ backgroundImage: `url('/Coil%20Weight.png')` }}
             aria-hidden="true"
           />
           <div
-            className="absolute inset-0 bg-gradient-to-br from-slate-950/85 via-slate-950/50 to-[#113831]/85"
+            className="absolute inset-0 bg-gradient-to-br from-[#0f172a]/85 via-[#13263f]/65 to-[#1e3a5f]/85"
             aria-hidden="true"
           />
 
@@ -137,7 +137,7 @@ export default function LoginPage() {
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, ease: 'easeOut' }}
-            className="relative z-10 inline-flex w-fit items-center gap-4 rounded-xl border border-white/20 bg-white/95 px-4 py-2.5 shadow-sm backdrop-blur-xs"
+            className="relative z-10 inline-flex w-fit items-center gap-4 rounded-xl border border-white/25 bg-white/95 px-4 py-2.5 shadow-sm backdrop-blur-xs"
           >
             <Image
               src={jsLogo}
@@ -156,9 +156,9 @@ export default function LoginPage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.08, ease: 'easeOut' }}
-            className="relative z-10 max-w-md border-l-2 border-amber-400/90 pl-5"
+            className="relative z-10 max-w-md border-l-2 border-[#60a5fa] pl-5"
           >
-            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-300">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-200">
               SAM Workspace
             </p>
             <h1 className="mt-2.5 text-3xl font-semibold leading-tight tracking-tight text-white">
@@ -171,18 +171,18 @@ export default function LoginPage() {
           </motion.div>
         </section>
 
-        <section className="relative flex min-h-screen w-full flex-col justify-center bg-[#f6f7f6] px-5 py-8 sm:px-10 lg:border-l lg:border-slate-200/90 lg:bg-white lg:px-12">
+        <section className="relative flex min-h-screen w-full flex-col justify-center bg-transparent px-5 py-8 sm:px-10 lg:border-l lg:border-[#dce2ea] lg:bg-[radial-gradient(ellipse_80%_55%_at_50%_0%,rgba(30,58,95,0.055),transparent_65%),linear-gradient(180deg,#ffffff_0%,#f4f7fb_100%)] lg:px-12">
           {/* Subtle architectural top precision bar */}
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#113831] via-[#113831] to-[#c27803]"
+            className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#1e3a5f] via-[#1e3a5f] to-[#2d5a8c]"
           />
 
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, ease: 'easeOut' }}
-            className="mx-auto w-full max-w-[400px] rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-8 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
+            className="mx-auto w-full max-w-[400px] rounded-2xl border border-[#dce2ea] bg-white p-6 shadow-xs sm:p-8 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
           >
             {/* Mobile Brand Header */}
             <div className="mb-7 flex items-center gap-3 border-b border-slate-200/80 pb-4 lg:hidden">
@@ -198,7 +198,7 @@ export default function LoginPage() {
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#113831]">
+                <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#1e3a5f]">
                   SAM Workspace
                 </p>
                 <p className="truncate text-xs font-medium text-slate-600">
@@ -209,10 +209,10 @@ export default function LoginPage() {
 
             <div className="flex items-center gap-2">
               <span
-                className="h-2 w-2 rounded-full bg-[#c27803]"
+                className="h-2 w-2 rounded-full bg-[#2d5a8c]"
                 aria-hidden="true"
               />
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#113831]">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#1e3a5f]">
                 Employee Portal
               </p>
             </div>
@@ -226,7 +226,7 @@ export default function LoginPage() {
                   initial={{ opacity: 0, scale: 0.97, y: 6 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] as const }}
-                  className="mt-7 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-6 text-center"
+                  className="mt-7 rounded-2xl border border-slate-200 bg-[#f4f6f9]/80 p-6 text-center"
                 >
                   <div className="relative mx-auto flex h-14 w-14 items-center justify-center">
                     <motion.span
@@ -234,13 +234,13 @@ export default function LoginPage() {
                       initial={{ scale: 0.75, opacity: 0.45 }}
                       animate={{ scale: 1.55, opacity: 0 }}
                       transition={{ duration: 0.75, ease: 'easeOut' }}
-                      className="absolute inset-0 rounded-full bg-[#113831]/20"
+                      className="absolute inset-0 rounded-full bg-[#1e3a5f]/20"
                     />
                     <motion.div
                       initial={{ scale: 0.6, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] as const }}
-                      className="relative flex h-14 w-14 items-center justify-center rounded-full bg-[#113831] text-white shadow-sm shadow-[#113831]/25"
+                      className="relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#284c7a] to-[#162d4a] text-white shadow-sm shadow-[#1e3a5f]/25"
                     >
                       <svg
                         viewBox="0 0 24 24"
@@ -298,7 +298,7 @@ export default function LoginPage() {
                         delay: 0.05,
                         ease: [0.22, 1, 0.36, 1] as const,
                       }}
-                      className="h-full w-full origin-left rounded-full bg-[#113831]"
+                      className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#1e3a5f] to-[#3b6ea5]"
                     />
                   </div>
                 </motion.div>
@@ -350,7 +350,7 @@ export default function LoginPage() {
                   <div className="group relative">
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-slate-400 transition-colors group-focus-within:text-[#113831]"
+                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-slate-400 transition-colors group-focus-within:text-[#1e3a5f]"
                     >
                       <svg
                         className="h-4 w-4"
@@ -377,12 +377,12 @@ export default function LoginPage() {
                       aria-describedby={
                         fieldErrors.username ? 'login-username-error' : undefined
                       }
-                      className={`block h-11 w-full rounded-xl border bg-slate-50/75 pl-10 pr-3.5 text-base text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] outline-none transition-all duration-150 placeholder:font-sans placeholder:text-slate-400 focus:bg-white sm:text-sm ${
+                      className={`block h-11 w-full rounded-xl border bg-[#f4f6f9]/70 pl-10 pr-3.5 text-base text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] outline-none transition-all duration-150 placeholder:font-sans placeholder:text-slate-400 focus:bg-white sm:text-sm ${
                         isNumericIdentifier ? 'font-mono tracking-wide' : ''
                       } ${
                         fieldErrors.username || error
                           ? 'border-red-300 focus:border-red-500 focus:ring-4 focus:ring-red-100'
-                          : 'border-slate-200/90 focus:border-[#113831] focus:ring-4 focus:ring-[#113831]/10'
+                          : 'border-slate-200 focus:border-[#1e3a5f] focus:ring-4 focus:ring-[#1e3a5f]/10'
                       }`}
                       placeholder="e.g. 90012026"
                       value={username}
@@ -414,7 +414,7 @@ export default function LoginPage() {
                     {capsLockOn ? (
                       <span
                         role="status"
-                        className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#c27803]"
+                        className="font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-700"
                       >
                         Caps Lock On
                       </span>
@@ -423,7 +423,7 @@ export default function LoginPage() {
                   <div className="group relative">
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-slate-400 transition-colors group-focus-within:text-[#113831]"
+                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-slate-400 transition-colors group-focus-within:text-[#1e3a5f]"
                     >
                       <svg
                         className="h-4 w-4"
@@ -452,10 +452,10 @@ export default function LoginPage() {
                           ? 'login-password-error'
                           : undefined
                       }
-                      className={`block h-11 w-full rounded-xl border bg-slate-50/75 pl-10 pr-12 text-base text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] outline-none transition-all duration-150 placeholder:text-slate-400 focus:bg-white sm:text-sm ${
+                      className={`block h-11 w-full rounded-xl border bg-[#f4f6f9]/70 pl-10 pr-12 text-base text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] outline-none transition-all duration-150 placeholder:text-slate-400 focus:bg-white sm:text-sm ${
                         fieldErrors.password || error
                           ? 'border-red-300 focus:border-red-500 focus:ring-4 focus:ring-red-100'
-                          : 'border-slate-200/90 focus:border-[#113831] focus:ring-4 focus:ring-[#113831]/10'
+                          : 'border-slate-200 focus:border-[#1e3a5f] focus:ring-4 focus:ring-[#1e3a5f]/10'
                       }`}
                       placeholder="Enter password"
                       value={password}
@@ -547,7 +547,7 @@ export default function LoginPage() {
                 type="submit"
                 disabled={isSubmitting || isSignedIn}
                 aria-busy={isSubmitting && !isSignedIn}
-                className="group flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#113831] px-4 text-sm font-semibold text-white shadow-sm shadow-[#113831]/20 transition-all duration-150 hover:bg-[#0c2924] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none"
+                className="group flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#254773] to-[#193252] px-4 text-sm font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_2px_rgba(15,23,42,0.14)] transition-all duration-150 hover:from-[#1f3d63] hover:to-[#13263f] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:from-transparent disabled:to-transparent disabled:text-slate-600 disabled:shadow-none"
               >
                 {isSubmitting ? (
                   <>

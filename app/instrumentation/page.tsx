@@ -4,13 +4,29 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import AlertBanner from '@/app/components/AlertBanner';
 import AppShell from '@/app/components/AppShell';
+import CustomSelect from '@/app/components/CustomSelect';
+import ExportExcelButton from '@/app/components/ExportExcelButton';
+import { DateRangePicker } from '@/app/components/date-range-picker';
 import StatusModal, { type StatusModalState } from '@/app/components/StatusModal';
 import {
+  exportInstrumentationExcel,
+  formatExcelDateRange,
+  resolveExcelFilterLabel,
+} from '@/app/lib/excelExport';
+import {
+  FILTER_ALL_VALUE,
   HIGH_VARIANCE_THRESHOLD_KG,
+  buildDistinctTextOptions,
   formatDecimal,
   formatEmployee,
   getApprovalStatusBadgeClass,
-  getSavedEntryDifferenceBadgeClass,
+  getEntryDifferenceBadgeClass,
+  isReportingApprovalRequired,
+  matchesEntryDateRange,
+  matchesTextFilter,
+  normalizeDateRangeKeys,
+  resolveEntryToleranceKg,
+  splitEntryDateTime,
   type WeightEntryRecord,
 } from '@/app/lib/weightEntries';
 import { hasInstrumentationRole } from '@/lib/roles';
@@ -90,8 +106,8 @@ function InstrumentationRectifyControls({
         }
         className={
           isMobile
-            ? 'h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15'
-            : 'h-8 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15'
+            ? 'h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
+            : 'h-8 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15'
         }
       />
 
@@ -103,15 +119,15 @@ function InstrumentationRectifyControls({
           onClick={onRectify}
           className={
             isMobile
-              ? `min-h-[44px] w-full cursor-pointer rounded-lg px-3 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              ? `min-h-[44px] w-full cursor-pointer rounded-lg px-3 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
                   isRectified
-                    ? 'border border-emerald-200 bg-emerald-50 text-[#113831] hover:bg-emerald-100'
-                    : 'bg-[#113831] text-white hover:bg-[#0c2924]'
+                    ? 'border border-emerald-200 bg-gradient-to-b from-emerald-50 to-emerald-100/70 text-emerald-800 hover:from-emerald-100 hover:to-emerald-100'
+                    : 'bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:from-[#1f3d63] hover:to-[#13263f]'
                 }`
-              : `cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              : `cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
                   isRectified
-                    ? 'border border-emerald-200 bg-emerald-50 text-[#113831] hover:bg-emerald-100'
-                    : 'bg-[#113831] text-white hover:bg-[#0c2924]'
+                    ? 'border border-emerald-200 bg-gradient-to-b from-emerald-50 to-emerald-100/70 text-emerald-800 hover:from-emerald-100 hover:to-emerald-100'
+                    : 'bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:from-[#1f3d63] hover:to-[#13263f]'
                 }`
           }
         >
@@ -146,6 +162,11 @@ export default function InstrumentationPage() {
   const [statusFilter, setStatusFilter] =
     useState<InstrumentationFilterStatus>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [startDate, setStartDate] = useState<Date | undefined>(undefined);
+  const [endDate, setEndDate] = useState<Date | undefined>(undefined);
+  const [shiftFilter, setShiftFilter] = useState(FILTER_ALL_VALUE);
+  const [workCenterFilter, setWorkCenterFilter] = useState(FILTER_ALL_VALUE);
+  const [functionFilter, setFunctionFilter] = useState(FILTER_ALL_VALUE);
   const [selectedEntryIds, setSelectedEntryIds] = useState<number[]>([]);
   const [remarkDrafts, setRemarkDrafts] = useState<Record<number, string>>({});
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
@@ -232,12 +253,82 @@ export default function InstrumentationPage() {
     };
   }, [entries]);
 
+  const shiftOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        entries.map((entry) => entry.ShiftName),
+        'All shifts',
+      ),
+    [entries],
+  );
+
+  const workCenterOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        entries.map((entry) => entry.WorkCenterName),
+        'All work centers',
+      ),
+    [entries],
+  );
+
+  const functionOptions = useMemo(
+    () =>
+      buildDistinctTextOptions(
+        entries.map((entry) => entry.FunctionName),
+        'All functions',
+      ),
+    [entries],
+  );
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (searchQuery.trim()) count += 1;
+    if (startDate || endDate) count += 1;
+    if (shiftFilter) count += 1;
+    if (workCenterFilter) count += 1;
+    if (functionFilter) count += 1;
+    return count;
+  }, [
+    endDate,
+    functionFilter,
+    searchQuery,
+    shiftFilter,
+    startDate,
+    workCenterFilter,
+  ]);
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setStartDate(undefined);
+    setEndDate(undefined);
+    setShiftFilter(FILTER_ALL_VALUE);
+    setWorkCenterFilter(FILTER_ALL_VALUE);
+    setFunctionFilter(FILTER_ALL_VALUE);
+  };
+
   const filteredEntries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
+    const { startKey, endKey } = normalizeDateRangeKeys(startDate, endDate);
 
     return entries.filter((entry) => {
       const status = getNormalizedInstrumentationStatus(entry);
       if (statusFilter !== 'All' && status !== statusFilter) {
+        return false;
+      }
+
+      if (!matchesEntryDateRange(entry.EntryDate, startKey, endKey)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(entry.ShiftName, shiftFilter)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(entry.WorkCenterName, workCenterFilter)) {
+        return false;
+      }
+
+      if (!matchesTextFilter(entry.FunctionName, functionFilter)) {
         return false;
       }
 
@@ -250,6 +341,7 @@ export default function InstrumentationPage() {
         entry.EntryDate ?? '',
         entry.ShiftName ?? '',
         entry.WorkCenterName ?? '',
+        entry.FunctionName ?? '',
         entry.EnteredBy ?? '',
         entry.EnteredByName ?? '',
         entry.OperationSignBy ?? '',
@@ -270,7 +362,16 @@ export default function InstrumentationPage() {
 
       return haystack.includes(query);
     });
-  }, [entries, searchQuery, statusFilter]);
+  }, [
+    endDate,
+    entries,
+    functionFilter,
+    searchQuery,
+    shiftFilter,
+    startDate,
+    statusFilter,
+    workCenterFilter,
+  ]);
 
   const filteredEntryIds = useMemo(
     () => filteredEntries.map((entry) => entry.EntryID),
@@ -452,7 +553,7 @@ export default function InstrumentationPage() {
           <section className="w-full px-4 py-6 sm:px-6 lg:px-8">
             <StatusModal modal={modal} onClose={closeModal} />
 
-            <div className="mb-5 flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
+            <div className="mb-5 flex flex-col gap-4 border-b border-[#dce2ea] pb-5 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
                   Instrumentation Rectification Queue
@@ -465,12 +566,12 @@ export default function InstrumentationPage() {
                 </p>
               </div>
 
-              <div className="grid w-full grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-xs sm:w-auto">
+              <div className="grid w-full grid-cols-3 divide-x divide-[#dce2ea] rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] shadow-xs sm:w-auto">
                 <div className="px-4 py-2.5">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                     Pending
                   </p>
-                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#c27803]">
+                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-amber-700">
                     {counts.pending}
                   </p>
                 </div>
@@ -478,7 +579,7 @@ export default function InstrumentationPage() {
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                     Rectified
                   </p>
-                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#113831]">
+                  <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#1e3a5f]">
                     {counts.rectified}
                   </p>
                 </div>
@@ -494,8 +595,8 @@ export default function InstrumentationPage() {
               </div>
             </div>
 
-            <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
-              <span className="font-semibold">Parallel Variance Routing:</span>{' '}
+            <div className="mb-5 rounded-xl border border-blue-200/80 bg-gradient-to-r from-[#f0f5fc] via-[#eef4fb] to-[#e6effa] px-4 py-3 text-xs text-slate-800 shadow-2xs">
+              <span className="font-semibold text-[#1e3a5f]">Parallel Variance Routing:</span>{' '}
               New weight entries with difference &ge; +
               {formatDecimal(activeToleranceKg)} kg or &le; -
               {formatDecimal(activeToleranceKg)} kg are routed to Instrumentation
@@ -505,8 +606,8 @@ export default function InstrumentationPage() {
             <AlertBanner tone="error" message={error} />
             <AlertBanner tone="success" message={message} />
 
-            <section className="w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-              <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+            <section className="w-full overflow-hidden rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#fafcfe] shadow-xs">
+              <div className="flex flex-col gap-3 border-b border-[#dce2ea] bg-gradient-to-b from-white to-[#f6f8fc] px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
                 <div
                   role="tablist"
                   aria-label="Filter instrumentation entries by status"
@@ -521,10 +622,10 @@ export default function InstrumentationPage() {
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setStatusFilter(tab.key)}
-                        className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors sm:min-h-[36px] ${
+                        className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-all sm:min-h-[36px] ${
                           isActive
-                            ? 'border-[#113831] bg-[#113831] text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            ? 'border-[#1e3a5f] bg-gradient-to-b from-[#254773] to-[#193252] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                            : 'border-slate-200 bg-gradient-to-b from-white to-slate-50 text-slate-700 hover:from-slate-50 hover:to-slate-100'
                         }`}
                       >
                         <span>{tab.label}</span>
@@ -542,10 +643,59 @@ export default function InstrumentationPage() {
                   })}
                 </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                  <div className="relative min-w-0 sm:w-60">
-                    <label htmlFor="instrumentation-search" className="sr-only">
-                      Search high-variance entries
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="instrumentation-batch-remark"
+                    className="sr-only"
+                  >
+                    Batch rectification remark
+                  </label>
+                  <input
+                    id="instrumentation-batch-remark"
+                    type="text"
+                    maxLength={500}
+                    value={batchRemark}
+                    onChange={(event) => setBatchRemark(event.target.value)}
+                    placeholder="Batch remark (required for selected)"
+                    className="h-11 min-w-44 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:flex-none sm:text-xs"
+                  />
+                  <span className="rounded-md border border-slate-200 bg-[#f0f3f7] px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700">
+                    Selected: {visibleSelectedIds.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={
+                      submittingKey !== null ||
+                      visibleSelectedIds.length === 0
+                    }
+                    aria-busy={submittingKey === 'batch-Rectified'}
+                    onClick={() => void handleRectify(visibleSelectedIds)}
+                    className="h-11 flex-1 cursor-pointer rounded-lg bg-gradient-to-b from-[#254773] to-[#193252] px-3.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all hover:from-[#1f3d63] hover:to-[#13263f] disabled:cursor-not-allowed disabled:from-transparent disabled:to-transparent disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:h-9 sm:flex-none"
+                  >
+                    {submittingKey === 'batch-Rectified'
+                      ? 'Rectifying...'
+                      : 'Rectify Selected'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLoading || submittingKey !== null}
+                    onClick={() => void loadEntries()}
+                    className="h-11 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+                  >
+                    {isLoading ? 'Refreshing...' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Search, Date Range, Shift, Work Center & Function Filter Toolbar */}
+              <div className="space-y-2.5 border-b border-[#dce2ea] bg-gradient-to-b from-[#f6f8fc] to-[#eef2f7] px-4 py-3 sm:px-5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(200px,1.2fr)_minmax(190px,1fr)_minmax(145px,0.75fr)_minmax(170px,0.85fr)_minmax(170px,0.85fr)]">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="instrumentation-search"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Search
                     </label>
                     <input
                       id="instrumentation-search"
@@ -553,63 +703,160 @@ export default function InstrumentationPage() {
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
                       placeholder="Search entry #, shift, work center..."
-                      className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:text-xs"
+                      className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/15 sm:h-9 sm:text-xs"
                     />
                   </div>
 
-                  {filteredEntryIds.length > 0 ? (
-                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 md:hidden">
-                      <input
-                        type="checkbox"
-                        checked={isAllVisibleSelected}
-                        onChange={toggleSelectAllVisible}
-                        className="h-4 w-4 rounded border-slate-300"
-                      />
-                      Select All Visible
-                    </label>
-                  ) : null}
-
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div>
                     <label
-                      htmlFor="instrumentation-batch-remark"
-                      className="sr-only"
+                      htmlFor="instrumentation-date-range"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
                     >
-                      Batch rectification remark
+                      Date Range
                     </label>
-                    <input
-                      id="instrumentation-batch-remark"
-                      type="text"
-                      maxLength={500}
-                      value={batchRemark}
-                      onChange={(event) => setBatchRemark(event.target.value)}
-                      placeholder="Batch remark (required for selected)"
-                      className="h-11 min-w-44 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#113831] focus:ring-2 focus:ring-[#113831]/15 sm:h-9 sm:flex-none sm:text-xs"
+                    <DateRangePicker
+                      id="instrumentation-date-range"
+                      startDate={startDate}
+                      endDate={endDate}
+                      onRangeChange={(nextStart, nextEnd) => {
+                        setStartDate(nextStart);
+                        setEndDate(nextEnd);
+                      }}
+                      placeholder="All dates"
                     />
-                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700">
-                      Selected: {visibleSelectedIds.length}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="instrumentation-shift-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Shift
+                    </label>
+                    <CustomSelect
+                      id="instrumentation-shift-filter"
+                      ariaLabel="Filter high-variance entries by shift"
+                      options={shiftOptions}
+                      value={shiftFilter}
+                      onChange={setShiftFilter}
+                      placeholder="All shifts"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="instrumentation-work-center-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Work Center
+                    </label>
+                    <CustomSelect
+                      id="instrumentation-work-center-filter"
+                      ariaLabel="Filter high-variance entries by work center"
+                      options={workCenterOptions}
+                      value={workCenterFilter}
+                      onChange={setWorkCenterFilter}
+                      placeholder="All work centers"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="instrumentation-function-filter"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600"
+                    >
+                      Function
+                    </label>
+                    <CustomSelect
+                      id="instrumentation-function-filter"
+                      ariaLabel="Filter high-variance entries by function"
+                      options={functionOptions}
+                      value={functionFilter}
+                      onChange={setFunctionFilter}
+                      placeholder="All functions"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                    <span>
+                      Showing{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {filteredEntries.length}
+                      </span>{' '}
+                      of{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {entries.length}
+                      </span>
                     </span>
-                    <button
-                      type="button"
-                      disabled={
-                        submittingKey !== null ||
-                        visibleSelectedIds.length === 0
+                    {filteredEntryIds.length > 0 ? (
+                      <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 md:hidden">
+                        <input
+                          type="checkbox"
+                          checked={isAllVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          className="h-4 w-4 rounded border-slate-300"
+                        />
+                        Select All Visible
+                      </label>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeFilterCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={clearAllFilters}
+                        className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f]"
+                      >
+                        Clear filters ({activeFilterCount})
+                      </button>
+                    ) : null}
+                    <ExportExcelButton
+                      count={filteredEntries.length}
+                      onClick={() =>
+                        exportInstrumentationExcel(
+                          filteredEntries,
+                          activeToleranceKg,
+                          {
+                            totalCount: entries.length,
+                            filters: [
+                              {
+                                label: 'Status',
+                                value:
+                                  statusFilter !== 'All' ? statusFilter : '',
+                              },
+                              {
+                                label: 'Date Range',
+                                value: formatExcelDateRange(startDate, endDate),
+                              },
+                              {
+                                label: 'Shift',
+                                value: resolveExcelFilterLabel(
+                                  shiftOptions,
+                                  shiftFilter,
+                                ),
+                              },
+                              {
+                                label: 'Work Center',
+                                value: resolveExcelFilterLabel(
+                                  workCenterOptions,
+                                  workCenterFilter,
+                                ),
+                              },
+                              {
+                                label: 'Function',
+                                value: resolveExcelFilterLabel(
+                                  functionOptions,
+                                  functionFilter,
+                                ),
+                              },
+                              { label: 'Search', value: searchQuery.trim() },
+                            ],
+                          },
+                        )
                       }
-                      aria-busy={submittingKey === 'batch-Rectified'}
-                      onClick={() => void handleRectify(visibleSelectedIds)}
-                      className="h-11 flex-1 cursor-pointer rounded-lg bg-[#113831] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#0c2924] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:h-9 sm:flex-none"
-                    >
-                      {submittingKey === 'batch-Rectified'
-                        ? 'Rectifying...'
-                        : 'Rectify Selected'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading || submittingKey !== null}
-                      onClick={() => void loadEntries()}
-                      className="h-11 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
-                    >
-                      {isLoading ? 'Refreshing...' : 'Refresh'}
-                    </button>
+                    />
                   </div>
                 </div>
               </div>
@@ -623,12 +870,20 @@ export default function InstrumentationPage() {
                 ) : filteredEntries.length > 0 ? (
                   filteredEntries.map((entry) => {
                     const instStatus = getNormalizedInstrumentationStatus(entry);
-                    const repStatus = formatNormalizedStatus(
-                      entry.ReportingApprovalStatus,
+                    const entryToleranceKg = resolveEntryToleranceKg(
+                      entry,
+                      activeToleranceKg,
                     );
+                    const repStatus = isReportingApprovalRequired(
+                      entry,
+                      entryToleranceKg,
+                    )
+                      ? formatNormalizedStatus(entry.ReportingApprovalStatus)
+                      : 'Not required';
                     const qualStatus = formatNormalizedStatus(
                       entry.QualityApprovalStatus,
                     );
+                    const entryDateTime = splitEntryDateTime(entry.EntryDate);
 
                     return (
                       <article key={entry.EntryID} className="px-4 py-4">
@@ -657,8 +912,8 @@ export default function InstrumentationPage() {
                                 </span>
                               </div>
                               <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-500">
-                                {entry.EntryDate ?? '-'} ·{' '}
-                                {entry.ShiftName ?? '-'}
+                                {entryDateTime.date} · Time:{' '}
+                                {entryDateTime.time} · {entry.ShiftName ?? '-'}
                               </p>
                               <p className="text-xs font-medium text-slate-700">
                                 {entry.WorkCenterName ?? '-'}
@@ -667,16 +922,17 @@ export default function InstrumentationPage() {
                           </div>
 
                           <span
-                            className={`inline-flex shrink-0 rounded-md px-2.5 py-1 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getSavedEntryDifferenceBadgeClass(
-                              entry.WeightDifference,
-                              true,
+                            title={`Compared against ±${formatDecimal(entryToleranceKg)} kg tolerance.`}
+                            className={`inline-flex shrink-0 rounded-md px-2.5 py-1 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getEntryDifferenceBadgeClass(
+                              entry,
+                              activeToleranceKg,
                             )}`}
                           >
                             Diff: {formatDecimal(entry.WeightDifference)} kg
                           </span>
                         </div>
 
-                        <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-slate-100 bg-slate-50/75 p-2.5 text-xs">
+                        <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-[#f4f6f9]/80 p-2.5 text-xs">
                           <div>
                             <span className="block text-[11px] uppercase tracking-wider text-slate-500">
                               Standard
@@ -691,6 +947,14 @@ export default function InstrumentationPage() {
                             </span>
                             <span className="font-mono font-semibold tabular-nums text-slate-900">
                               {formatDecimal(entry.ActualWeight)} kg
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[11px] uppercase tracking-wider text-slate-500">
+                              Tolerance
+                            </span>
+                            <span className="font-mono font-medium tabular-nums text-slate-700">
+                              ±{formatDecimal(entryToleranceKg)} kg
                             </span>
                           </div>
                         </div>
@@ -803,8 +1067,8 @@ export default function InstrumentationPage() {
 
               {/* Desktop full-width table layout */}
               <div className="hidden w-full overflow-x-auto md:block">
-                <table className="w-full min-w-[1160px] divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <table className="w-full min-w-[1160px] divide-y divide-[#dce2ea] text-left text-sm">
+                  <thead className="bg-gradient-to-b from-[#f5f7fb] to-[#ecf0f6] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th scope="col" className="w-10 px-4 py-3">
                         <input
@@ -822,6 +1086,9 @@ export default function InstrumentationPage() {
                         Date
                       </th>
                       <th scope="col" className="px-4 py-3">
+                        Time
+                      </th>
+                      <th scope="col" className="px-4 py-3">
                         Shift / Work Center
                       </th>
                       <th scope="col" className="px-4 py-3 text-right">
@@ -829,6 +1096,9 @@ export default function InstrumentationPage() {
                       </th>
                       <th scope="col" className="px-4 py-3 text-right">
                         Actual (kg)
+                      </th>
+                      <th scope="col" className="px-4 py-3 text-right">
+                        Tolerance
                       </th>
                       <th scope="col" className="px-4 py-3 text-right">
                         Diff (kg)
@@ -847,11 +1117,11 @@ export default function InstrumentationPage() {
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
+                  <tbody className="divide-y divide-slate-100 bg-transparent">
                     {isLoading ? (
                       <tr>
                         <td
-                          colSpan={11}
+                          colSpan={13}
                           className="px-4 py-8 text-center text-sm text-slate-500"
                         >
                           Loading high-variance entries...
@@ -861,17 +1131,29 @@ export default function InstrumentationPage() {
                       filteredEntries.map((entry) => {
                         const instStatus =
                           getNormalizedInstrumentationStatus(entry);
-                        const repStatus = formatNormalizedStatus(
-                          entry.ReportingApprovalStatus,
+                        const entryToleranceKg = resolveEntryToleranceKg(
+                          entry,
+                          activeToleranceKg,
                         );
+                        const repStatus = isReportingApprovalRequired(
+                          entry,
+                          entryToleranceKg,
+                        )
+                          ? formatNormalizedStatus(
+                              entry.ReportingApprovalStatus,
+                            )
+                          : 'Not required';
                         const qualStatus = formatNormalizedStatus(
                           entry.QualityApprovalStatus,
+                        );
+                        const entryDateTime = splitEntryDateTime(
+                          entry.EntryDate,
                         );
 
                         return (
                           <tr
                             key={entry.EntryID}
-                            className="transition-colors duration-150 hover:bg-slate-50/75"
+                            className="transition-colors duration-150 hover:bg-[#f4f6f9]/70"
                           >
                             <td className="px-4 py-3">
                               <input
@@ -887,8 +1169,11 @@ export default function InstrumentationPage() {
                             <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums text-slate-900">
                               #{entry.EntryID}
                             </td>
-                            <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">
-                              {entry.EntryDate ?? '-'}
+                            <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap text-slate-700">
+                              {entryDateTime.date}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap text-slate-700">
+                              {entryDateTime.time}
                             </td>
                             <td className="px-4 py-3 text-xs text-slate-700">
                               <div className="font-medium text-slate-900">
@@ -913,11 +1198,15 @@ export default function InstrumentationPage() {
                             <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
                               {formatDecimal(entry.ActualWeight)}
                             </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-slate-600">
+                              ±{formatDecimal(entryToleranceKg)} kg
+                            </td>
                             <td className="px-4 py-3 text-right">
                               <span
-                                className={`inline-flex min-w-18 justify-end rounded-md px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getSavedEntryDifferenceBadgeClass(
-                                  entry.WeightDifference,
-                                  true,
+                                title={`Compared against ±${formatDecimal(entryToleranceKg)} kg tolerance.`}
+                                className={`inline-flex min-w-18 justify-end rounded-md px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ring-1 ring-inset ${getEntryDifferenceBadgeClass(
+                                  entry,
+                                  activeToleranceKg,
                                 )}`}
                               >
                                 {formatDecimal(entry.WeightDifference)}
@@ -1016,7 +1305,7 @@ export default function InstrumentationPage() {
                     ) : (
                       <tr>
                         <td
-                          colSpan={11}
+                          colSpan={13}
                           className="px-4 py-8 text-center text-sm text-slate-500"
                         >
                           No high-variance entries match the selected filter.

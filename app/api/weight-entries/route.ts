@@ -1,14 +1,19 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/server/auth';
+import { hasRole } from '@/lib/roles';
+import {
+  hasActiveReportingTeamAssignment,
+  requireSession,
+  requireWeightEntrySession,
+} from '@/lib/server/auth';
 import { handleRouteError } from '@/lib/server/errors';
 import {
   createWeightEntry,
+  listAllWeightEntries,
   listWeightEntries,
 } from '@/lib/server/services/weightEntryService';
 import {
   optionalTrimmedString,
   parseJsonBody,
-  requireIsoDate,
   requireNonNegativeDecimal,
   requirePositiveInt,
   requireTrimmedString,
@@ -21,10 +26,30 @@ export async function GET() {
       return auth.response;
     }
 
-    const entries = await listWeightEntries(auth.employeeCode);
+    const isInReportingTeam = await hasActiveReportingTeamAssignment(
+      auth.employeeCode,
+    );
+    const isAdmin = hasRole(auth.roles, 'Admin');
+
+    if (!isInReportingTeam && !isAdmin) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            'Only employees added with an active reporting assignment in the Admin Portal can access Weight Entries.',
+        },
+        { status: 403 },
+      );
+    }
+
+    const entries = isAdmin
+      ? await listAllWeightEntries()
+      : await listWeightEntries(auth.employeeCode);
+
     return NextResponse.json({
       success: true,
       entries,
+      scope: isAdmin ? 'all' : 'own',
     });
   } catch (error) {
     return handleRouteError(
@@ -37,7 +62,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const auth = await requireSession();
+    const auth = await requireWeightEntrySession();
     if (!auth.ok) {
       return auth.response;
     }
@@ -52,7 +77,6 @@ export async function POST(req: Request) {
       remark?: unknown;
     }>(req);
 
-    const entryDate = requireIsoDate(body.entryDate, 'Entry Date');
     const shiftId = requirePositiveInt(body.shiftId, 'Shift ID');
     const workCenterId = requirePositiveInt(
       body.workCenterId,
@@ -75,7 +99,6 @@ export async function POST(req: Request) {
     const remark = optionalTrimmedString(body.remark, 'Remark', 255);
 
     const created = await createWeightEntry(auth.employeeCode, {
-      entryDate,
       shiftId,
       workCenterId,
       standardWeight,
@@ -91,6 +114,7 @@ export async function POST(req: Request) {
       entryId: created.entryId,
       instrumentationIntimated: created.instrumentationIntimated,
       toleranceKg: created.toleranceKg,
+      emailSent: created.emailSent,
     });
   } catch (error) {
     return handleRouteError(

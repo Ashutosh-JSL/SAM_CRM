@@ -38,7 +38,7 @@ export async function GET(req: Request) {
       'Employee code',
       20,
     );
-    const data = await getAdminPortalData(auth.employeeCode, employeeId);
+    const data = await getAdminPortalData(employeeId);
 
     return NextResponse.json({
       success: true,

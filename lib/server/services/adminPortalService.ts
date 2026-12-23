@@ -142,7 +142,7 @@ async function sendReportingOfficerEmail(data: {
     .query(`
       SELECT TOP (1)
         ${getDarwinFullNameExpression('Darwain')} AS EmployeeName,
-        EmployeeMaster.E_MAIL AS EmployeeEmail
+        Darwain.[Company_Email_Id] AS EmployeeEmail
       FROM [Employee_DB].[dbo].[Employee_Master] AS EmployeeMaster
       LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS Darwain
         ON CAST(EmployeeMaster.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT =
@@ -249,25 +249,16 @@ export async function lookupDarwinEmployee(lookupEmployeeId: string) {
   return employee;
 }
 
-export async function getAdminPortalData(
-  sessionEmployeeCode: string,
-  employeeId: string | null,
-) {
+export async function getAdminPortalData(employeeId: string | null) {
   const pool = await getConnection();
   const request = pool.request();
 
   if (employeeId) {
     request.input('EmployeeID', sql.NVarChar(20), employeeId);
-  } else {
-    request.input(
-      'SessionEmployeeCode',
-      sql.NVarChar(20),
-      sessionEmployeeCode,
-    );
   }
 
   const result = await request.query(`
-    SELECT ${employeeId ? 'TOP (1)' : 'TOP (100)'}
+    SELECT ${employeeId ? 'TOP (1)' : ''}
       Darwin.Employee_Id AS EmployeeCode,
       ${getDarwinFullNameExpression('Darwin')} AS EmployeeName,
       Darwin.Designation_Name AS Designation,
@@ -290,13 +281,10 @@ export async function getAdminPortalData(
       ON ReportingDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
         ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
     WHERE Darwin.Employee_Id IS NOT NULL
-      ${employeeId ? 'AND Darwin.Employee_Id COLLATE DATABASE_DEFAULT = @EmployeeID COLLATE DATABASE_DEFAULT' : ''}
       ${
         employeeId
-          ? ''
-          : `AND ReportingTeam.EmployeeCode IS NOT NULL
-      AND COALESCE(ReportingTeam.UpBy, ReportingTeam.CrBy) COLLATE DATABASE_DEFAULT =
-        @SessionEmployeeCode COLLATE DATABASE_DEFAULT`
+          ? 'AND Darwin.Employee_Id COLLATE DATABASE_DEFAULT = @EmployeeID COLLATE DATABASE_DEFAULT'
+          : 'AND ReportingTeam.EmployeeCode IS NOT NULL'
       }
     ORDER BY COALESCE(ReportingTeam.UpDt, ReportingTeam.CrDt) DESC,
       Darwin.Employee_Id

@@ -18,6 +18,13 @@ export function getQualityRolePredicate(
   return `(${roleAuthAlias}.Role_ID = 5 OR LOWER(LTRIM(RTRIM(${roleMasterAlias}.Role_Desc))) = N'quality')`;
 }
 
+export function getInstrumentationRolePredicate(
+  roleAuthAlias: string,
+  roleMasterAlias: string,
+): string {
+  return `(${roleAuthAlias}.Role_ID = 6 OR LOWER(LTRIM(RTRIM(${roleMasterAlias}.Role_Desc))) IN (N'instrumentation', N'instrumentation team'))`;
+}
+
 export function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')

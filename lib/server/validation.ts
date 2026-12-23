@@ -141,6 +141,37 @@ export function requireIsoDate(value: unknown, fieldName: string): string {
   return dateString;
 }
 
+export function requireIsoDateTime(value: unknown, fieldName: string): string {
+  const raw = requireTrimmedString(value, fieldName, 19);
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return requireIsoDate(raw, fieldName);
+  }
+
+  const match = raw.match(
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/,
+  );
+  if (!match) {
+    throw new ApiError(
+      400,
+      `${fieldName} must be a valid YYYY-MM-DD HH:mm date and time.`,
+    );
+  }
+
+  const datePart = match[1];
+  const hour = Number(match[2]);
+  const minute = Number(match[3]);
+  const second = match[4] !== undefined ? Number(match[4]) : 0;
+
+  requireIsoDate(datePart, fieldName);
+
+  if (hour > 23 || minute > 59 || second > 59) {
+    throw new ApiError(400, `${fieldName} must contain a valid time.`);
+  }
+
+  return `${datePart} ${match[2]}:${match[3]}:${match[4] ?? '00'}`;
+}
+
 export function requirePositiveIntList(
   value: unknown,
   emptyMessage: string,

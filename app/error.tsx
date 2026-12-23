@@ -15,12 +15,12 @@ export default function ErrorPage({
   }, [error]);
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f6f7f6] px-4 py-10 text-slate-900">
+    <main className="flex min-h-screen items-center justify-center bg-transparent px-4 py-10 text-slate-900">
       <section
         role="alert"
-        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+        className="w-full max-w-md rounded-xl border border-[#dce2ea] bg-gradient-to-b from-white to-[#f8fafc] p-6 shadow-sm"
       >
-        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#113831]/75">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1e3a5f]/80">
           Shift Accountability
         </p>
         <h1 className="mt-2 text-lg font-semibold text-slate-900">
@@ -34,7 +34,7 @@ export default function ErrorPage({
           <button
             type="button"
             onClick={() => unstable_retry()}
-            className="h-9 cursor-pointer rounded-lg bg-[#113831] px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#0c2924]"
+            className="h-9 cursor-pointer rounded-lg bg-gradient-to-b from-[#254773] to-[#193252] px-4 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors duration-150 hover:from-[#1f3d63] hover:to-[#13263f]"
           >
             Try again
           </button>

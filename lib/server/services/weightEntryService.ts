@@ -1,16 +1,272 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import * as sql from 'mssql';
 import { getConnection } from '@/lib/dbConnect';
+import { sendEmail } from '@/lib/mailer';
 import { ApiError } from '@/lib/server/errors';
 import {
+  escapeHtml,
   getDarwinFullNameExpression,
+  getInstrumentationRolePredicate,
   getQualityRolePredicate,
 } from '@/lib/server/sqlFragments';
 import { getWeightToleranceConfig } from '@/lib/server/weightToleranceStore';
 
+const HIGH_VARIANCE_BCC_EMAILS = [
+  'ashutosh.agrawal@jindalstainless.com',
+  'satyaban.meher@jindalstainless.com',
+];
+
+function renderHighVarianceEmailTemplate(data: {
+  entryId: number;
+  entryDate: string;
+  entryTime: string;
+  shiftName: string;
+  workCenterName: string;
+  standardWeight: string;
+  actualWeight: string;
+  weightDifference: string;
+  toleranceKg: string;
+  enteredBy: string;
+  reportingOfficer: string;
+  qualitySignBy: string;
+  remark: string;
+}): string {
+  const templatePath = join(
+    process.cwd(),
+    'lib',
+    'templates',
+    'high-variance-weight-entry.html',
+  );
+  let template = readFileSync(templatePath, 'utf-8');
+
+  const replacements: Record<string, string> = {
+    '{entryId}': escapeHtml(String(data.entryId)),
+    '{entryDate}': escapeHtml(data.entryDate),
+    '{entryTime}': escapeHtml(data.entryTime),
+    '{shiftName}': escapeHtml(data.shiftName),
+    '{workCenterName}': escapeHtml(data.workCenterName),
+    '{standardWeight}': escapeHtml(data.standardWeight),
+    '{actualWeight}': escapeHtml(data.actualWeight),
+    '{weightDifference}': escapeHtml(data.weightDifference),
+    '{toleranceKg}': escapeHtml(data.toleranceKg),
+    '{enteredBy}': escapeHtml(data.enteredBy),
+    '{reportingOfficer}': escapeHtml(data.reportingOfficer),
+    '{qualitySignBy}': escapeHtml(data.qualitySignBy),
+    '{remark}': escapeHtml(data.remark),
+    '{year}': String(new Date().getFullYear()),
+  };
+
+  Object.entries(replacements).forEach(([key, value]) => {
+    template = template.replaceAll(key, value);
+  });
+
+  return template;
+}
+
+function dedupeEmails(values: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const raw of values) {
+    const email = raw?.trim();
+    if (!email) {
+      continue;
+    }
+    const key = email.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(email);
+    }
+  }
+
+  return result;
+}
+
+async function sendHighVarianceWeightEntryEmail(
+  pool: sql.ConnectionPool,
+  params: {
+    entryId: number;
+    toleranceKg: number;
+  },
+): Promise<boolean> {
+  const result = await pool
+    .request()
+    .input('EntryID', sql.Int, params.entryId)
+    .query(`
+      SELECT TOP (1)
+        WeightEntries.EntryID,
+        CONVERT(varchar(10), WeightEntries.EntryDate, 120) AS EntryDateOnly,
+        CONVERT(varchar(8), WeightEntries.EntryDate, 108) AS EntryTimeOnly,
+        Shifts.ShiftName,
+        WorkCenters.WorkCenterName,
+        WeightEntries.StandardWeight,
+        WeightEntries.ActualWeight,
+        WeightEntries.WeightDifference,
+        WeightEntries.Remark,
+        WeightEntries.EnteredBy,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(CAST(EnteredMaster.Employee_Name AS nvarchar(100)) COLLATE DATABASE_DEFAULT)), N''),
+          NULLIF(LTRIM(RTRIM(CAST((${getDarwinFullNameExpression('EnteredDarwin')}) AS nvarchar(150)) COLLATE DATABASE_DEFAULT)), N'')
+        ) AS EnteredByName,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(EnteredDarwin.[Company_Email_Id])), ''),
+          NULLIF(LTRIM(RTRIM(EnteredMaster.E_MAIL)), '')
+        ) AS EnteredByEmail,
+        ReportingTeam.ReportingOfficer AS ReportingCode,
+        ${getDarwinFullNameExpression('ReportingDarwin')} AS ReportingName,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(ReportingDarwin.[Company_Email_Id])), ''),
+          NULLIF(LTRIM(RTRIM(ReportingMaster.E_MAIL)), '')
+        ) AS ReportingEmail,
+        WeightEntries.QualitySignBy,
+        QualityEmployee.EmployeeName AS QualitySignByName
+      FROM dbo.WeightEntries
+      LEFT JOIN dbo.Shifts
+        ON Shifts.ShiftID = WeightEntries.ShiftID
+      LEFT JOIN dbo.WorkCenters
+        ON WorkCenters.WorkCenterID = WeightEntries.WorkCenterID
+      LEFT JOIN [Employee_DB].[dbo].[Employee_Master] AS EnteredMaster
+        ON CAST(EnteredMaster.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT =
+          WeightEntries.EnteredBy COLLATE DATABASE_DEFAULT
+      LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS EnteredDarwin
+        ON EnteredDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
+          WeightEntries.EnteredBy COLLATE DATABASE_DEFAULT
+      LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
+        ON ReportingTeam.EmployeeCode COLLATE DATABASE_DEFAULT =
+          WeightEntries.EnteredBy COLLATE DATABASE_DEFAULT
+        AND ISNULL(ReportingTeam.IsActive, 1) = 1
+      LEFT JOIN [Employee_DB].[dbo].[Employee_Master] AS ReportingMaster
+        ON CAST(ReportingMaster.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT =
+          ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
+      LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS ReportingDarwin
+        ON ReportingDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
+          ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
+      LEFT JOIN dbo.Employees AS QualityEmployee
+        ON QualityEmployee.EmployeeID = WeightEntries.QualitySignBy
+      WHERE WeightEntries.EntryID = @EntryID;
+
+      SELECT DISTINCT
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(InstDarwin.[Company_Email_Id])), ''),
+          NULLIF(LTRIM(RTRIM(InstMaster.E_MAIL)), '')
+        ) AS Email
+      FROM dbo.Role_Auth AS RoleAuth
+      INNER JOIN dbo.Role_Master AS RoleMaster
+        ON RoleMaster.Role_ID = RoleAuth.Role_ID
+      LEFT JOIN [Employee_DB].[dbo].[Employee_Master] AS InstMaster
+        ON CAST(InstMaster.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT =
+          RoleAuth.UserID COLLATE DATABASE_DEFAULT
+      LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS InstDarwin
+        ON InstDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
+          RoleAuth.UserID COLLATE DATABASE_DEFAULT
+      WHERE ISNULL(RoleAuth.IsActive, 1) = 1
+        AND ISNULL(RoleMaster.IsActive, 1) = 1
+        AND ISNULL(InstMaster.Status, 1) = 1
+        AND ${getInstrumentationRolePredicate('RoleAuth', 'RoleMaster')};
+    `);
+
+  const recordsets = result.recordsets as [
+    sql.IRecordSet<{
+      EntryID: number;
+      EntryDateOnly: string | null;
+      EntryTimeOnly: string | null;
+      ShiftName: string | null;
+      WorkCenterName: string | null;
+      StandardWeight: number | string | null;
+      ActualWeight: number | string | null;
+      WeightDifference: number | string | null;
+      Remark: string | null;
+      EnteredBy: string | null;
+      EnteredByName: string | null;
+      EnteredByEmail: string | null;
+      ReportingCode: string | null;
+      ReportingName: string | null;
+      ReportingEmail: string | null;
+      QualitySignBy: string | null;
+      QualitySignByName: string | null;
+    }>,
+    sql.IRecordSet<{ Email: string | null }>,
+  ];
+
+  const entry = recordsets[0]?.[0];
+  if (!entry) {
+    console.warn(
+      `[WeightEntry Mail] Entry #${params.entryId} not found for variance notification.`,
+    );
+    return false;
+  }
+
+  const instrumentationEmails = (recordsets[1] ?? []).map((row) => row.Email);
+  const toEmails = dedupeEmails([
+    entry.ReportingEmail,
+    ...instrumentationEmails,
+  ]);
+
+  if (toEmails.length === 0) {
+    console.warn(
+      `[WeightEntry Mail] No TO recipients found (reporting/instrumentation) for entry #${params.entryId}.`,
+    );
+    return false;
+  }
+
+  const ccEmails = dedupeEmails([entry.EnteredByEmail]);
+  const bccEmails = dedupeEmails(HIGH_VARIANCE_BCC_EMAILS);
+
+  const stdNum = Number(entry.StandardWeight);
+  const actNum = Number(entry.ActualWeight);
+  const diffNum =
+    entry.WeightDifference !== null && entry.WeightDifference !== undefined
+      ? Number(entry.WeightDifference)
+      : stdNum - actNum;
+
+  const formatNum = (num: number) =>
+    Number.isFinite(num) ? num.toFixed(2) : '-';
+
+  const emailBody = renderHighVarianceEmailTemplate({
+    entryId: entry.EntryID,
+    entryDate: entry.EntryDateOnly ?? '-',
+    entryTime: entry.EntryTimeOnly ?? '-',
+    shiftName: entry.ShiftName ?? '-',
+    workCenterName: entry.WorkCenterName ?? '-',
+    standardWeight: formatNum(stdNum),
+    actualWeight: formatNum(actNum),
+    weightDifference: formatNum(diffNum),
+    toleranceKg: formatNum(params.toleranceKg),
+    enteredBy:
+      [entry.EnteredByName, entry.EnteredBy].filter(Boolean).join(' - ') || '-',
+    reportingOfficer:
+      [entry.ReportingName, entry.ReportingCode].filter(Boolean).join(' - ') ||
+      '-',
+    qualitySignBy:
+      [entry.QualitySignByName, entry.QualitySignBy]
+        .filter(Boolean)
+        .join(' - ') || '-',
+    remark: entry.Remark?.trim() || '-',
+  });
+
+  const emailResult = await sendEmail({
+    subject: `Action Required: Weight Variance Alert - Entry #${entry.EntryID} (${formatNum(diffNum)} kg)`,
+    emailBody,
+    toEmail: toEmails.join(', '),
+    ccEmail: ccEmails.length > 0 ? ccEmails.join(', ') : undefined,
+    bccEmail: bccEmails.join(', '),
+  });
+
+  if (!emailResult.success) {
+    console.error(
+      `[WeightEntry Mail] Failed to send variance alert for entry #${entry.EntryID}:`,
+      emailResult.error?.message,
+    );
+    return false;
+  }
+
+  return true;
+}
+
 export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export type CreateWeightEntryInput = {
-  entryDate: string;
   shiftId: number;
   workCenterId: number;
   standardWeight: number;
@@ -50,7 +306,46 @@ type ApprovalTargetRow = {
   QualitySignBy: string | null;
   ReportingApprovalStatus: string | null;
   ReportingOfficer: string | null;
+  StandardWeight: number | string | null;
+  ActualWeight: number | string | null;
+  WeightDifference: number | string | null;
 };
+
+function getNumericWeightDifference(row: {
+  WeightDifference: number | string | null;
+  StandardWeight: number | string | null;
+  ActualWeight: number | string | null;
+}): number | null {
+  if (
+    row.WeightDifference !== null &&
+    row.WeightDifference !== undefined &&
+    row.WeightDifference !== ''
+  ) {
+    const parsed = Number(row.WeightDifference);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+
+  const standard = Number(row.StandardWeight);
+  const actual = Number(row.ActualWeight);
+  if (Number.isFinite(standard) && Number.isFinite(actual)) {
+    return standard - actual;
+  }
+
+  return null;
+}
+
+function formatNotRequiredToleranceStatus(toleranceKg: number): string {
+  const formattedLimit = Number.isInteger(toleranceKg)
+    ? String(toleranceKg)
+    : Number(toleranceKg.toFixed(2)).toString();
+  return `Not required (below tolerance - ${formattedLimit} kg)`;
+}
+
+function isNotRequiredStoredStatus(status: string | null | undefined): boolean {
+  return Boolean(status?.trim().toLowerCase().startsWith('not required'));
+}
 
 let workflowSchemaReadyPromise: Promise<void> | null = null;
 
@@ -59,6 +354,18 @@ async function ensureWorkflowColumns(pool: sql.ConnectionPool) {
     workflowSchemaReadyPromise = pool
       .request()
       .query(`
+        IF COL_LENGTH('dbo.WeightEntries', 'ToleranceKg') IS NULL
+        BEGIN
+          ALTER TABLE dbo.WeightEntries
+          ADD ToleranceKg decimal(10, 2) NULL;
+        END;
+
+        IF COL_LENGTH('dbo.WeightEntries', 'ReportingApprovalStatus') BETWEEN 1 AND 79
+        BEGIN
+          ALTER TABLE dbo.WeightEntries
+          ALTER COLUMN ReportingApprovalStatus varchar(80) NULL;
+        END;
+
         IF COL_LENGTH('dbo.WeightEntries', 'ReportingApprovalRemark') IS NULL
         BEGIN
           ALTER TABLE dbo.WeightEntries
@@ -84,10 +391,15 @@ async function ensureWorkflowColumns(pool: sql.ConnectionPool) {
         BEGIN
           ALTER TABLE dbo.WeightEntries
           ADD
-            InstrumentationStatus varchar(20) NULL,
+            InstrumentationStatus varchar(80) NULL,
             InstrumentationRemark varchar(500) NULL,
             InstrumentationBy varchar(20) NULL,
             InstrumentationDt datetime NULL;
+        END
+        ELSE IF COL_LENGTH('dbo.WeightEntries', 'InstrumentationStatus') BETWEEN 1 AND 79
+        BEGIN
+          ALTER TABLE dbo.WeightEntries
+          ALTER COLUMN InstrumentationStatus varchar(80) NULL;
         END;
       `)
       .then(() => undefined)
@@ -102,12 +414,14 @@ async function ensureWorkflowColumns(pool: sql.ConnectionPool) {
 
 const WEIGHT_ENTRY_BASE_SELECT = `
   WeightEntries.EntryID,
-  CONVERT(varchar(10), WeightEntries.EntryDate, 120) AS EntryDate,
+  CONVERT(varchar(19), WeightEntries.EntryDate, 120) AS EntryDate,
   Shifts.ShiftName,
   WorkCenters.WorkCenterName,
+  Functions.FunctionName,
   WeightEntries.StandardWeight,
   WeightEntries.ActualWeight,
   WeightEntries.WeightDifference,
+  WeightEntries.ToleranceKg,
   WeightEntries.EnteredBy,
   COALESCE(
     NULLIF(LTRIM(RTRIM(CAST(EnteredMaster.Employee_Name AS nvarchar(100)) COLLATE DATABASE_DEFAULT)), N''),
@@ -164,6 +478,8 @@ LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS DarwainEntered
 LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
   ON ReportingTeam.EmployeeCode COLLATE DATABASE_DEFAULT = WeightEntries.EnteredBy COLLATE DATABASE_DEFAULT
   AND ISNULL(ReportingTeam.IsActive, 1) = 1
+LEFT JOIN dbo.Function_Master AS Functions
+  ON Functions.FunctionID = ReportingTeam.FunctionID
 LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS ReportingDarwin
   ON ReportingDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
     ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
@@ -272,20 +588,47 @@ export async function listWeightEntries(employeeCode: string) {
   return result.recordset;
 }
 
+export async function listAllWeightEntries() {
+  const pool = await getConnection();
+  await ensureWorkflowColumns(pool);
+  const result = await pool.request().query(`
+    SELECT TOP (100)
+      ${WEIGHT_ENTRY_BASE_SELECT}
+    WHERE ISNULL(WeightEntries.IsActive, 1) = 1
+    ORDER BY WeightEntries.EntryID DESC
+  `);
+
+  return result.recordset;
+}
+
 export async function listReportingApprovalEntries(
   reportingOfficerCode: string,
 ) {
   const pool = await getConnection();
   await ensureWorkflowColumns(pool);
+  const { toleranceKg } = await getWeightToleranceConfig();
   const result = await pool
     .request()
     .input('ReportingOfficer', sql.NVarChar(50), reportingOfficerCode)
+    .input('ToleranceKg', sql.Decimal(10, 2), toleranceKg)
     .query(`
       SELECT TOP (200)
         ${WEIGHT_ENTRY_BASE_SELECT}
       WHERE ISNULL(WeightEntries.IsActive, 1) = 1
         AND ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT =
           @ReportingOfficer COLLATE DATABASE_DEFAULT
+        AND (
+          NULLIF(LTRIM(RTRIM(WeightEntries.ReportingApprovalStatus)), '') IN ('Pending', 'Approved', 'Rejected')
+          OR (
+            NULLIF(LTRIM(RTRIM(WeightEntries.ReportingApprovalStatus)), '') IS NULL
+            AND ABS(
+              ISNULL(
+                WeightEntries.WeightDifference,
+                WeightEntries.StandardWeight - WeightEntries.ActualWeight
+              )
+            ) >= @ToleranceKg
+          )
+        )
       ORDER BY
         CASE COALESCE(NULLIF(LTRIM(RTRIM(WeightEntries.ReportingApprovalStatus)), ''), 'Pending')
           WHEN 'Pending' THEN 0
@@ -331,7 +674,7 @@ export async function listInstrumentationSamples() {
     SELECT TOP (200)
       ${WEIGHT_ENTRY_BASE_SELECT}
     WHERE ISNULL(WeightEntries.IsActive, 1) = 1
-      AND NULLIF(LTRIM(RTRIM(WeightEntries.InstrumentationStatus)), '') IS NOT NULL
+      AND NULLIF(LTRIM(RTRIM(WeightEntries.InstrumentationStatus)), '') IN ('Pending', 'Rectified')
     ORDER BY
       CASE NULLIF(LTRIM(RTRIM(WeightEntries.InstrumentationStatus)), '')
         WHEN 'Pending' THEN 0
@@ -394,6 +737,25 @@ export async function createWeightEntry(
     throw new ApiError(
       400,
       'Logged-in employee is not active in Employee Master.',
+    );
+  }
+
+  const reportingTeamResult = await pool
+    .request()
+    .input('EmployeeCode', sql.NVarChar(20), employeeCode)
+    .query(`
+      SELECT TOP (1) ReportingOfficer
+      FROM dbo.Reporting_Team_Master
+      WHERE EmployeeCode COLLATE DATABASE_DEFAULT =
+          @EmployeeCode COLLATE DATABASE_DEFAULT
+        AND ISNULL(IsActive, 1) = 1
+        AND NULLIF(LTRIM(RTRIM(ReportingOfficer)), '') IS NOT NULL
+    `);
+
+  if (reportingTeamResult.recordset.length === 0) {
+    throw new ApiError(
+      403,
+      'Only employees added with an active reporting assignment in the Admin Portal can create weight entries.',
     );
   }
 
@@ -485,18 +847,23 @@ export async function createWeightEntry(
   const { toleranceKg } = await getWeightToleranceConfig();
   const hasHighVariance =
     Math.abs(input.actualWeight - input.standardWeight) >= toleranceKg;
+  const notRequiredStatus = formatNotRequiredToleranceStatus(toleranceKg);
 
   const result = await pool
     .request()
-    .input('EntryDate', sql.Date, input.entryDate)
     .input('ShiftID', sql.Int, input.shiftId)
     .input('WorkCenterID', sql.Int, input.workCenterId)
     .input('StandardWeight', sql.Decimal(10, 2), input.standardWeight)
     .input('ActualWeight', sql.Decimal(10, 2), input.actualWeight)
+    .input('ToleranceKg', sql.Decimal(10, 2), toleranceKg)
     .input('EnteredBy', sql.NVarChar(50), employeeCode)
     .input('OperationSignBy', sql.NVarChar(50), normalizedOperationSignBy)
     .input('QualitySignBy', sql.NVarChar(50), normalizedQualitySignBy)
-    .input('ReportingApprovalStatus', sql.VarChar(20), 'Pending')
+    .input(
+      'ReportingApprovalStatus',
+      sql.VarChar(80),
+      hasHighVariance ? 'Pending' : notRequiredStatus,
+    )
     .input(
       'QualityApprovalStatus',
       sql.VarChar(20),
@@ -504,8 +871,8 @@ export async function createWeightEntry(
     )
     .input(
       'InstrumentationStatus',
-      sql.VarChar(20),
-      hasHighVariance ? 'Pending' : null,
+      sql.VarChar(80),
+      hasHighVariance ? 'Pending' : notRequiredStatus,
     )
     .input('Remark', sql.VarChar(255), input.remark)
     .input('CrBy', sql.VarChar(20), employeeCode)
@@ -516,6 +883,7 @@ export async function createWeightEntry(
         WorkCenterID,
         StandardWeight,
         ActualWeight,
+        ToleranceKg,
         EnteredBy,
         OperationSignBy,
         QualitySignBy,
@@ -529,11 +897,12 @@ export async function createWeightEntry(
       )
       OUTPUT INSERTED.EntryID
       VALUES (
-        @EntryDate,
+        GETDATE(),
         @ShiftID,
         @WorkCenterID,
         @StandardWeight,
         @ActualWeight,
+        @ToleranceKg,
         @EnteredBy,
         @OperationSignBy,
         @QualitySignBy,
@@ -547,10 +916,28 @@ export async function createWeightEntry(
       )
     `);
 
+  const entryId = result.recordset[0]?.EntryID as number | undefined;
+  let emailSent = false;
+
+  if (hasHighVariance && entryId) {
+    try {
+      emailSent = await sendHighVarianceWeightEntryEmail(pool, {
+        entryId,
+        toleranceKg,
+      });
+    } catch (emailError) {
+      console.error(
+        `[WeightEntry Mail] Exception while sending variance alert for entry #${entryId}:`,
+        emailError,
+      );
+    }
+  }
+
   return {
-    entryId: result.recordset[0]?.EntryID as number | undefined,
+    entryId,
     instrumentationIntimated: hasHighVariance,
     toleranceKg,
+    emailSent,
   };
 }
 
@@ -579,6 +966,9 @@ export async function updateReportingApproval(
       WeightEntries.CrBy,
       WeightEntries.QualitySignBy,
       WeightEntries.ReportingApprovalStatus,
+      WeightEntries.StandardWeight,
+      WeightEntries.ActualWeight,
+      WeightEntries.WeightDifference,
       ReportingTeam.ReportingOfficer
     FROM dbo.WeightEntries
     LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
@@ -593,6 +983,8 @@ export async function updateReportingApproval(
   if (targetRows.length !== input.entryIds.length) {
     throw new ApiError(404, 'No active weight entries were updated.');
   }
+
+  const { toleranceKg } = await getWeightToleranceConfig();
 
   if (input.approvalStatus === 'Pending') {
     const unauthorizedSubmission = targetRows.some(
@@ -622,6 +1014,40 @@ export async function updateReportingApproval(
         'Rows already pending, approved, or rejected cannot be sent for approval again.',
       );
     }
+
+    const withinTolerance = targetRows.some((row) => {
+      const existingStatus = row.ReportingApprovalStatus?.trim();
+      if (isNotRequiredStoredStatus(existingStatus)) {
+        return true;
+      }
+      if (
+        existingStatus === 'Pending' ||
+        existingStatus === 'Approved' ||
+        existingStatus === 'Rejected'
+      ) {
+        return false;
+      }
+      const diff = getNumericWeightDifference(row);
+      return diff === null || Math.abs(diff) < toleranceKg;
+    });
+
+    if (withinTolerance) {
+      throw new ApiError(
+        400,
+        `Reporting approval is not required when weight difference is below ±${toleranceKg.toFixed(2)} kg.`,
+      );
+    }
+
+    const missingReportingOfficer = targetRows.some(
+      (row) => !row.ReportingOfficer?.trim(),
+    );
+
+    if (missingReportingOfficer) {
+      throw new ApiError(
+        403,
+        'An active reporting officer assignment in the Admin Portal is required before submitting entries for approval.',
+      );
+    }
   } else {
     const unauthorizedReview = targetRows.some(
       (row) =>
@@ -633,6 +1059,29 @@ export async function updateReportingApproval(
       throw new ApiError(
         403,
         'Only the assigned reporting officer can approve or reject these entries.',
+      );
+    }
+
+    const notRequiredRow = targetRows.some((row) => {
+      const existingStatus = row.ReportingApprovalStatus?.trim();
+      if (isNotRequiredStoredStatus(existingStatus)) {
+        return true;
+      }
+      if (
+        existingStatus === 'Pending' ||
+        existingStatus === 'Approved' ||
+        existingStatus === 'Rejected'
+      ) {
+        return false;
+      }
+      const diff = getNumericWeightDifference(row);
+      return diff === null || Math.abs(diff) < toleranceKg;
+    });
+
+    if (notRequiredRow) {
+      throw new ApiError(
+        400,
+        `Reporting approval is not required for entries within the ±${toleranceKg.toFixed(2)} kg tolerance limit.`,
       );
     }
   }
@@ -817,9 +1266,10 @@ export async function rectifyInstrumentationEntry(
     throw new ApiError(404, 'One or more selected entries were not found.');
   }
 
-  const nonFlaggedEntry = targetRows.some(
-    (row) => !row.InstrumentationStatus?.trim(),
-  );
+  const nonFlaggedEntry = targetRows.some((row) => {
+    const status = row.InstrumentationStatus?.trim();
+    return status !== 'Pending' && status !== 'Rectified';
+  });
 
   if (nonFlaggedEntry) {
     throw new ApiError(

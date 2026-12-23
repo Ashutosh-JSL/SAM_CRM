@@ -28,6 +28,7 @@ type AuthUser = {
   reportingEmployeeCode: string;
   reportingName: string;
   isReportingOfficer: boolean;
+  isInReportingTeam: boolean;
   role: string;
   roles: string[];
   roleIds: number[];
@@ -35,9 +36,11 @@ type AuthUser = {
 
 type DarwainProfile = {
   Department_Name: string | null;
+  Email: string | null;
   Reporting_Employee_Code: string | null;
   Reporting_Name: string | null;
   Is_Reporting_Officer: number | boolean | null;
+  Is_In_Reporting_Team: number | boolean | null;
 };
 
 function normalizeText(value: string | null | undefined) {
@@ -53,6 +56,10 @@ async function getDarwainProfile(employeeCode: string) {
     .query(`
       SELECT TOP (1)
         d.Department_Name,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(e.E_MAIL)), N''),
+          NULLIF(LTRIM(RTRIM(d.[Company_Email_Id])), N'')
+        ) AS Email,
         ReportingTeam.ReportingOfficer AS Reporting_Employee_Code,
         ${getDarwinFullNameExpression('ReportingDarwin')} AS Reporting_Name,
         CASE
@@ -64,16 +71,33 @@ async function getDarwainProfile(employeeCode: string) {
               AND ISNULL(TeamMember.IsActive, 1) = 1
           ) THEN 1
           ELSE 0
-        END AS Is_Reporting_Officer
-      FROM [Employee_DB].[dbo].[Darwain_Employee_Master] AS d
+        END AS Is_Reporting_Officer,
+        CASE
+          WHEN EXISTS (
+            SELECT 1
+            FROM dbo.Reporting_Team_Master AS AssignedMember
+            WHERE AssignedMember.EmployeeCode COLLATE DATABASE_DEFAULT =
+              @EmployeeCode COLLATE DATABASE_DEFAULT
+              AND ISNULL(AssignedMember.IsActive, 1) = 1
+              AND NULLIF(LTRIM(RTRIM(AssignedMember.ReportingOfficer)), '') IS NOT NULL
+          ) THEN 1
+          ELSE 0
+        END AS Is_In_Reporting_Team
+      FROM (SELECT @EmployeeCode AS EmployeeCode) AS Target
+      LEFT JOIN [Employee_DB].[dbo].[Employee_Master] AS e
+        ON CAST(e.Employee_Code AS nvarchar(20)) COLLATE DATABASE_DEFAULT =
+          Target.EmployeeCode COLLATE DATABASE_DEFAULT
+      LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS d
+        ON d.Employee_Id COLLATE DATABASE_DEFAULT =
+          Target.EmployeeCode COLLATE DATABASE_DEFAULT
       LEFT JOIN dbo.Reporting_Team_Master AS ReportingTeam
         ON ReportingTeam.EmployeeCode COLLATE DATABASE_DEFAULT =
-          d.Employee_Id COLLATE DATABASE_DEFAULT
+          Target.EmployeeCode COLLATE DATABASE_DEFAULT
         AND ISNULL(ReportingTeam.IsActive, 1) = 1
+        AND NULLIF(LTRIM(RTRIM(ReportingTeam.ReportingOfficer)), '') IS NOT NULL
       LEFT JOIN [Employee_DB].[dbo].[Darwain_Employee_Master] AS ReportingDarwin
         ON ReportingDarwin.Employee_Id COLLATE DATABASE_DEFAULT =
           ReportingTeam.ReportingOfficer COLLATE DATABASE_DEFAULT
-      WHERE d.Employee_Id COLLATE DATABASE_DEFAULT = @EmployeeCode COLLATE DATABASE_DEFAULT
     `);
 
   return result.recordset[0] as DarwainProfile | undefined;
@@ -143,7 +167,10 @@ export const authOptions: NextAuthOptions = {
                 e.Employee_Code,
                 e.Employee_Name,
                 e.Emp_Pwd,
-                e.E_MAIL,
+                COALESCE(
+                  NULLIF(LTRIM(RTRIM(e.E_MAIL)), N''),
+                  NULLIF(LTRIM(RTRIM(d.[Company_Email_Id])), N'')
+                ) AS E_MAIL,
                 r.Role_ID,
                 r.Role_Desc,
                 d.Department_Name,
@@ -225,6 +252,7 @@ export const authOptions: NextAuthOptions = {
               normalizeText(user.Reporting_Employee_Code) ?? '',
             reportingName: normalizeText(user.Reporting_Name) ?? '',
             isReportingOfficer: Boolean(reportingProfile?.Is_Reporting_Officer),
+            isInReportingTeam: Boolean(reportingProfile?.Is_In_Reporting_Team),
             role: defaultRole,
             roles,
             roleIds,
@@ -248,11 +276,13 @@ export const authOptions: NextAuthOptions = {
         token.roleIds = user.roleIds;
         token.name = user.name;
         token.username = user.username;
+        token.email = user.email;
         token.employeeCode = user.employeeCode;
         token.department = user.department;
         token.reportingEmployeeCode = user.reportingEmployeeCode;
         token.reportingName = user.reportingName;
         token.isReportingOfficer = Boolean(user.isReportingOfficer);
+        token.isInReportingTeam = Boolean(user.isInReportingTeam);
       }
 
       if (trigger === 'update' && session?.role) {
@@ -281,11 +311,16 @@ export const authOptions: NextAuthOptions = {
 
           token.department =
             department ?? normalizeText(profile?.Department_Name) ?? '';
+          token.email =
+            normalizeText(typeof token.email === 'string' ? token.email : '') ??
+            normalizeText(profile?.Email) ??
+            '';
           token.reportingEmployeeCode =
             normalizeText(profile?.Reporting_Employee_Code) ?? '';
           token.reportingName =
             normalizeText(profile?.Reporting_Name) ?? '';
           token.isReportingOfficer = Boolean(profile?.Is_Reporting_Officer);
+          token.isInReportingTeam = Boolean(profile?.Is_In_Reporting_Team);
           if (roleAccess.roles.length > 0) {
             token.roles = roleAccess.roles;
           }
@@ -303,6 +338,7 @@ export const authOptions: NextAuthOptions = {
           : [];
         session.user.name = String(token.name ?? token.username ?? '');
         session.user.username = String(token.username ?? '');
+        session.user.email = String(token.email ?? '');
         session.user.employeeCode = String(token.employeeCode ?? '');
         session.user.department = String(token.department ?? '');
         session.user.reportingEmployeeCode = String(
@@ -310,6 +346,7 @@ export const authOptions: NextAuthOptions = {
         );
         session.user.reportingName = String(token.reportingName ?? '');
         session.user.isReportingOfficer = Boolean(token.isReportingOfficer);
+        session.user.isInReportingTeam = Boolean(token.isInReportingTeam);
       }
 
       return session;

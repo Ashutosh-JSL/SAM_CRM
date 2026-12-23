@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/server/auth';
+import { requireReportingOfficerSession } from '@/lib/server/auth';
 import { ApiError, handleRouteError } from '@/lib/server/errors';
 import {
   listReportingApprovalEntries,
@@ -27,7 +27,7 @@ function parseReportingDecision(value: unknown): ReportingDecision {
 
 export async function GET() {
   try {
-    const auth = await requireSession();
+    const auth = await requireReportingOfficerSession();
     if (!auth.ok) {
       return auth.response;
     }
@@ -53,7 +53,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireSession();
+    const auth = await requireReportingOfficerSession();
     if (!auth.ok) {
       return auth.response;
     }

@@ -11,6 +11,7 @@ declare module 'next-auth' {
       reportingEmployeeCode: string;
       reportingName: string;
       isReportingOfficer?: boolean;
+      isInReportingTeam?: boolean;
       role: string;
       roles: string[];
       roleIds: number[];
@@ -24,6 +25,7 @@ declare module 'next-auth' {
     reportingEmployeeCode: string;
     reportingName: string;
     isReportingOfficer?: boolean;
+    isInReportingTeam?: boolean;
     role: string;
     roles: string[];
     roleIds: number[];
@@ -38,6 +40,7 @@ declare module 'next-auth/jwt' {
     reportingEmployeeCode?: string;
     reportingName?: string;
     isReportingOfficer?: boolean;
+    isInReportingTeam?: boolean;
     role?: string;
     roles?: string[];
     roleIds?: number[];
